@@ -1,0 +1,120 @@
+export const CHARACTERS = {
+  whale: {
+    id: 'whale',
+    name: '鲸鱼娘',
+    greeting: '咕噜噜~ 交给我吧！',
+    farewell: '下班游走啦~',
+    assets: {
+      neutral: '../../assets/characters/whale/neutral.png',
+      blink: '../../assets/characters/whale/blink.png',
+      yawn: '../../assets/characters/whale/yawn.png',
+      daze: '../../assets/characters/whale/daze.png',
+      stretch: '../../assets/characters/whale/stretch.png',
+      wave: '../../assets/characters/whale/wave.png',
+      accessory: '../../assets/characters/whale/tail.png'
+    },
+    accessoryType: 'tail',
+    theme: {
+      deskTop: '#EBF5FF',
+      deskEdge: '#B8DBFF',
+      deskOutline: '#2B3A67',
+      keyboardBody: '#27365B',
+      keyboardTrim: '#60A5FA',
+      keycapIdle: '#EFF6FF',
+      keycapIdleBorder: '#93C5FD',
+      keycapActive: '#38BDF8',
+      keycapGlow: 'rgba(56, 189, 248, 0.72)',
+      mousepad: '#D8ECFF',
+      mousepadBorder: '#7DD3FC',
+      mouseBody: '#F8FBFF',
+      mouseAccent: '#38BDF8',
+      mouseOutline: '#2B3A67',
+      sleeveMain: '#2C3456',
+      sleeveLight: '#3E4B78',
+      sleeveDark: '#1E2440',
+      sleeveGold: '#D8B979',
+      sleeveTrim: '#E2E8F0',
+      laceColor: '#FFFFFF',
+      laceShade: '#DCE8F8',
+      bowColor: '#38BDF8',
+      skin: '#FFE8DD',
+      skinShade: '#F6BEB2',
+      outline: '#273152',
+      particleType: 'bubble',
+      particleColors: ['#7DD3FC', '#38BDF8', '#BAE6FD', '#FFFFFF']
+    },
+    anchors: {
+      bodyCenterX: 210,
+      bodyBottomY: 330,
+      bodyWidth: 256,
+      bodyHeight: 256,
+      leftShoulder: { x: 162, y: 252 },
+      rightShoulder: { x: 258, y: 252 },
+      stretchLeftShoulder: { x: 184, y: 244 },
+      stretchRightShoulder: { x: 236, y: 244 },
+      leftRestHand: { x: 172, y: 266 },
+      accessory: { x: 112, y: 224, width: 112, height: 112, pivotX: 0.78, pivotY: 0.72 }
+    }
+  },
+  starlight: {
+    id: 'starlight',
+    name: '星光娘',
+    greeting: '星光接班啦 ✨',
+    farewell: '去宇宙打盹咯~',
+    assets: {
+      neutral: '../../assets/characters/starlight/neutral.png',
+      blink: '../../assets/characters/starlight/blink.png',
+      yawn: '../../assets/characters/starlight/yawn.png',
+      daze: '../../assets/characters/starlight/daze.png',
+      stretch: '../../assets/characters/starlight/stretch.png',
+      wave: '../../assets/characters/starlight/wave.png',
+      accessory: '../../assets/characters/starlight/halo.png'
+    },
+    accessoryType: 'halo',
+    theme: {
+      deskTop: '#F5F0FF',
+      deskEdge: '#D8C7FF',
+      deskOutline: '#382B5E',
+      keyboardBody: '#322659',
+      keyboardTrim: '#C084FC',
+      keycapIdle: '#FAF5FF',
+      keycapIdleBorder: '#D8B4FE',
+      keycapActive: '#C084FC',
+      keycapGlow: 'rgba(192, 132, 252, 0.75)',
+      mousepad: '#EFE4FF',
+      mousepadBorder: '#C084FC',
+      mouseBody: '#FDFBFF',
+      mouseAccent: '#A78BFA',
+      mouseOutline: '#382B5E',
+      sleeveMain: '#3B305E',
+      sleeveLight: '#4F427C',
+      sleeveDark: '#292045',
+      sleeveGold: '#E2C686',
+      sleeveTrim: '#E9D5FF',
+      laceColor: '#FFFFFF',
+      laceShade: '#E8DFF8',
+      bowColor: '#C084FC',
+      skin: '#FFEBE4',
+      skinShade: '#F6C1C4',
+      outline: '#352854',
+      particleType: 'star',
+      particleColors: ['#E9D5FF', '#C084FC', '#FDE68A', '#93C5FD']
+    },
+    anchors: {
+      bodyCenterX: 210,
+      bodyBottomY: 330,
+      bodyWidth: 256,
+      bodyHeight: 256,
+      leftShoulder: { x: 162, y: 252 },
+      rightShoulder: { x: 258, y: 252 },
+      stretchLeftShoulder: { x: 184, y: 244 },
+      stretchRightShoulder: { x: 236, y: 244 },
+      leftRestHand: { x: 172, y: 266 },
+      accessory: { x: 210, y: 96, width: 132, height: 132, pivotX: 0.5, pivotY: 0.5 }
+    }
+  }
+};
+
+export function getCharacter(id) {
+  return CHARACTERS[id] || CHARACTERS.whale;
+}

@@ -1,0 +1,16 @@
+{
+  "name": "pet-cat",
+  "version": "1.0.0",
+  "description": "Bongo Cat 风格桌面键鼠映射宠物（鲸鱼娘 & 星光反重力小精灵女仆）",
+  "main": "src/main/main.js",
+  "scripts": {
+    "build:hook": "powershell -ExecutionPolicy Bypass -File scripts/build-hook.ps1",
+    "process:assets": "py scripts/process-assets.py",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "private": true,
+  "devDependencies": {
+    "electron": "^45.6.0"
+  }
+}
