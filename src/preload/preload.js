@@ -22,6 +22,11 @@ contextBridge.exposeInMainWorld('petAPI', {
     ipcRenderer.on('pet:settings', listener);
     return () => ipcRenderer.removeListener('pet:settings', listener);
   },
+  onDockState: (cb) => {
+    const listener = (_event, dockState) => cb(dockState);
+    ipcRenderer.on('pet:dock-state', listener);
+    return () => ipcRenderer.removeListener('pet:dock-state', listener);
+  },
   isPreviewCaptureMode: () => process.argv.includes('--capture-previews'),
   savePreviewFrame: (name, dataUrl) => ipcRenderer.invoke('pet:save-preview', { name, dataUrl }),
   finishPreviewCapture: () => ipcRenderer.send('pet:finish-preview')

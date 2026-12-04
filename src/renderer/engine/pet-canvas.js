@@ -1,6 +1,6 @@
 import { CHARACTERS, getCharacter } from '../config/characters.js';
 import { KEY_ZONE_TARGETS } from '../config/keymap.js';
-import { Spring, clamp, easeOutCubic } from './spring.js';
+import { Spring, clamp, easeOutCubic, lerp } from './spring.js';
 import { ParticleSystem } from './particles.js';
 import { PetStateMachine, IDLE_ACTION_DURATIONS } from './state-machine.js';
 import { HandoverDirector } from './handover.js';
@@ -37,10 +37,14 @@ export class PetCanvasEngine {
 
     this.typeBounce = new Spring(0, { stiffness: 460, damping: 22 });
     this.idleTilt = new Spring(0, { stiffness: 140, damping: 16 });
+    this.dragSwing = new Spring(0, { stiffness: 180, damping: 14 });
+    this.patBounce = new Spring(0, { stiffness: 420, damping: 16 });
+    this.wallPeek = new Spring(0, { stiffness: 220, damping: 22 });
 
     this.time = 0;
     this.idleParticleTimer = 0;
     this.handoverTrailTimer = 0;
+    this.dragParticleTimer = 0;
     this.bubbleMessage = null;
     this.bubbleTimer = 0;
     this.prevMode = 'ACTIVE';
@@ -111,6 +115,9 @@ export class PetCanvasEngine {
       : (this.characterId === 'whale' ? 'starlight' : 'whale');
 
     if (this.handover.start(this.characterId, nextId)) {
+      if (this.stateMachine.mode === 'PAT' || this.stateMachine.mode === 'DRAGGED') {
+        this.stateMachine.mode = 'ACTIVE';
+      }
       const outgoingChar = getCharacter(this.characterId);
       this.bubbleMessage = outgoingChar.farewell;
       this.bubbleTimer = 0.7;
@@ -121,6 +128,87 @@ export class PetCanvasEngine {
     this.stateMachine.triggerIdleAction(actionName, nowMs);
   }
 
+  setDragMotion(isDragged, vx = 0, nowMs = performance.now()) {
+    const wasDragged = this.stateMachine.mode === 'DRAGGED';
+    this.stateMachine.setDragged(isDragged, nowMs);
+    if (isDragged) {
+      this.dragSwing.setTarget(clamp(-vx * 0.00045, -0.34, 0.34));
+      if (!wasDragged) {
+        const char = getCharacter(this.characterId);
+        this.particles.emit({
+          type: 'tear',
+          x: 244,
+          y: 118,
+          vx: 16,
+          vy: -18,
+          size: 6,
+          color: '#93C5FD',
+          life: 0.65,
+          gravity: 40
+        });
+        this.bubbleMessage = char.id === 'whale' ? '呀！被拎起来啦~' : '呜哇…飘起来了！';
+        this.bubbleTimer = 1.4;
+      }
+    } else if (wasDragged) {
+      this.dragSwing.setTarget(0);
+      if (!this.stateMachine.dockSide) {
+        this.typeBounce.velocity += 90;
+      }
+    }
+  }
+
+  triggerPat(nowMs = performance.now()) {
+    const char = getCharacter(this.characterId);
+    if (this.stateMachine.dockSide) {
+      if (this.stateMachine.triggerWallPeek()) {
+        this.particles.burstTheme(
+          this.stateMachine.dockSide === 'right' ? 350 : 70,
+          175,
+          'heart',
+          ['#F472B6', '#FDE68A', char.theme.bowColor],
+          5
+        );
+        this.bubbleMessage = char.id === 'whale' ? '偷偷看看你在忙啥~' : '星光也在陪你哦 ♪';
+        this.bubbleTimer = 1.6;
+      }
+      return;
+    }
+
+    if (this.stateMachine.triggerPat(nowMs)) {
+      this.patBounce.velocity += 240;
+      const combo = this.stateMachine.patCombo;
+      this.particles.burstTheme(
+        210,
+        102,
+        combo % 2 === 0 ? 'heart' : 'star',
+        ['#F472B6', '#FDE68A', char.theme.bowColor],
+        5 + Math.min(4, combo)
+      );
+      const msgs = char.id === 'whale'
+        ? ['好舒服呀~ ♡', '咕噜咕噜 ♪', '再摸摸头嘛~']
+        : ['软乎乎的…好开心 ♪', '星光也要贴贴 ✨', '谢谢主人~ ♡'];
+      this.bubbleMessage = msgs[(combo - 1) % msgs.length];
+      this.bubbleTimer = 1.4;
+    }
+  }
+
+  setDockSide(side, nowMs = performance.now()) {
+    this.stateMachine.setDockSide(side, nowMs);
+    if (side) {
+      this.dragSwing.setTarget(0);
+      this.wallPeek.value = 0;
+      this.wallPeek.setTarget(0);
+    }
+  }
+
+  triggerWallPeek() {
+    if (this.stateMachine.mode === 'WALL_HANG' && this.stateMachine.triggerWallPeek()) {
+      const char = getCharacter(this.characterId);
+      this.bubbleMessage = char.id === 'whale' ? '探头~ 咕噜噜' : '悄悄出现 ✨';
+      this.bubbleTimer = 1.5;
+    }
+  }
+
   update(dtSec, nowMs) {
     const dt = Math.min(dtSec, 0.05);
     this.time += dt;
@@ -128,7 +216,7 @@ export class PetCanvasEngine {
 
     const char = getCharacter(this.characterId);
 
-    // 惊醒瞬间生成 "!" 粒子与回弹
+    // 1. 惊醒瞬间生成 "!" 粒子与回弹
     if (this.prevMode === 'DOZE' && this.stateMachine.mode === 'STARTLED') {
       this.typeBounce.velocity -= 110;
       this.particles.emit({
@@ -141,7 +229,38 @@ export class PetCanvasEngine {
         life: 0.55
       });
     }
+    if (this.prevMode === 'WALL_HANG' && this.stateMachine.mode === 'WALL_PEEK' && !this.bubbleMessage) {
+      this.bubbleMessage = char.id === 'whale' ? '在认真工作吗~？' : '星光偷偷盯—— ✨';
+      this.bubbleTimer = 1.6;
+    }
     this.prevMode = this.stateMachine.mode;
+
+    // 2. 拎起 / 摸摸头 / 挂壁探头弹簧更新
+    this.dragSwing.step(dt);
+    this.patBounce.setTarget(0);
+    this.patBounce.step(dt);
+    this.wallPeek.setTarget(this.stateMachine.mode === 'WALL_PEEK' ? 1 : 0);
+    this.wallPeek.step(dt);
+
+    if (this.stateMachine.mode === 'DRAGGED') {
+      this.dragParticleTimer += dt;
+      if (this.dragParticleTimer >= 0.45) {
+        this.dragParticleTimer = 0;
+        this.particles.emit({
+          type: 'tear',
+          x: 210 + (Math.random() > 0.5 ? 36 : -36),
+          y: 118,
+          vx: (Math.random() - 0.5) * 30,
+          vy: -12,
+          size: 5,
+          color: '#93C5FD',
+          life: 0.55,
+          gravity: 50
+        });
+      }
+    } else {
+      this.dragParticleTimer = 0;
+    }
 
     // 1. 左手敲键盘 vs 收回目标解算
     const extended = this.stateMachine.isLeftHandExtended(nowMs);
@@ -336,10 +455,33 @@ export class PetCanvasEngine {
     const hoState = this.handover.active ? this.handover.getFrameState() : null;
     const baseChar = getCharacter(hoState ? hoState.outgoing?.id || this.characterId : this.characterId);
     const nextChar = hoState ? getCharacter(this.handover.toId) : null;
+    const mode = this.stateMachine.mode;
+
+    // 拖拽拎起 & 边缘挂壁探头独占全画布演出（隐藏桌面与工作双臂）
+    if (!hoState && mode === 'DRAGGED') {
+      this._drawLiftedState(ctx, baseChar);
+      this.particles.render(ctx);
+      if (this.bubbleMessage) {
+        this._drawSpeechBubble(ctx, this.bubbleMessage, baseChar);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (!hoState && (mode === 'WALL_HANG' || mode === 'WALL_PEEK')) {
+      this._drawWallDockState(ctx, baseChar);
+      this.particles.render(ctx);
+      if (this.bubbleMessage) {
+        const bubbleX = this.stateMachine.dockSide === 'right' ? 185 : 22;
+        this._drawSpeechBubble(ctx, this.bubbleMessage, baseChar, bubbleX, 72);
+      }
+      ctx.restore();
+      return;
+    }
 
     // 计算伸懒腰高举双臂进度 (0..1)
     let stretchProgress = 0;
-    if (!hoState && this.stateMachine.mode === 'STRETCH') {
+    if (!hoState && mode === 'STRETCH') {
       const elapsed = this.stateMachine.modeElapsed;
       const dur = this.stateMachine.modeDuration || IDLE_ACTION_DURATIONS.STRETCH;
       if (elapsed < 0.45) {
@@ -351,21 +493,7 @@ export class PetCanvasEngine {
       }
     }
 
-    // 1. 角色渲染（正常态或换班双人态）；伸懒腰时先画高举双臂在角色背后，实现无缝肩后衔接
-    if (!hoState && stretchProgress > 0.01) {
-      renderArms(ctx, {
-        character: getCharacter(this.characterId),
-        leftHandPos: { x: this.leftX.value, y: this.leftY.value },
-        leftExtendedAmount: 0,
-        keyStrikePulse: 0,
-        mousePos: { x: this.mouseX.value, y: this.mouseY.value, tilt: this.mouseTilt.value },
-        mouseButtons: this.stateMachine.mouseButtons,
-        hideWorkingArms: false,
-        wavePhase: null,
-        stretchProgress,
-        time: this.time
-      });
-    }
+    // 1. 角色渲染（正常态或换班双人态；stretch.png 已直接由泡芙袖口自然高举双臂，无需额外叠加代码手臂）
 
     if (hoState) {
       const clipSeat = hoState.phase !== 'exchange';
@@ -376,18 +504,18 @@ export class PetCanvasEngine {
         this._drawCharacterInstance(ctx, hoState.incoming, clipSeat);
       }
     } else {
-      const mode = this.stateMachine.mode;
       const breathSpeed = mode === 'IDLE_CALM' || mode === 'DOZE' ? 1.8 : 2.8;
       const breathAmp = mode === 'STRETCH' ? 2.6 : 2.0;
       const breathY = Math.sin(this.time * breathSpeed) * breathAmp;
       const dozeNod = mode === 'DOZE' ? Math.max(0, Math.sin(this.time * 1.2)) * 5 : 0;
-      const stretchScaleY = 1 + stretchProgress * 0.045;
-      const stretchScaleX = 1 - stretchProgress * 0.03;
+      const patSquash = mode === 'PAT' ? (0.045 + clamp(this.patBounce.value * 0.012, -0.02, 0.06)) : 0;
+      const stretchScaleY = 1 + stretchProgress * 0.045 - patSquash;
+      const stretchScaleX = 1 - stretchProgress * 0.03 + patSquash * 0.9;
 
       this._drawCharacterInstance(ctx, {
         id: this.characterId,
         offsetX: 0,
-        offsetY: this.typeBounce.value * 0.14 + breathY + dozeNod - stretchProgress * 6,
+        offsetY: this.typeBounce.value * 0.14 + breathY + dozeNod - stretchProgress * 6 + patSquash * 105,
         scaleX: stretchScaleX - this.typeBounce.value * 0.0012,
         scaleY: stretchScaleY + this.typeBounce.value * 0.0014,
         rotation: this.idleTilt.value + (stretchProgress > 0 ? Math.sin(this.time * 3.2) * 0.035 * stretchProgress : 0),
@@ -395,6 +523,10 @@ export class PetCanvasEngine {
         expression: this.stateMachine.getExpression(),
         waving: false
       }, true);
+
+      if (mode === 'PAT') {
+        this._drawPatOverlay(ctx, baseChar);
+      }
     }
 
     // 2. 前景斜透视桌面 + 键盘 + 鼠标垫 + 鼠标
@@ -421,6 +553,7 @@ export class PetCanvasEngine {
       if (hoState.phase === 'farewell' && hoState.outgoing) {
         renderArms(ctx, {
           character: getCharacter(hoState.outgoing.id),
+          sprites: this.images[hoState.outgoing.id],
           leftHandPos: { x: this.leftX.value, y: this.leftY.value },
           leftExtendedAmount: 0,
           keyStrikePulse: 0,
@@ -434,6 +567,7 @@ export class PetCanvasEngine {
         const settleP = (hoState.t - 1.2) / 0.7;
         renderArms(ctx, {
           character: getCharacter(hoState.incoming.id),
+          sprites: this.images[hoState.incoming.id],
           leftHandPos: { x: this.leftX.value, y: this.leftY.value },
           leftExtendedAmount: 0,
           keyStrikePulse: 0,
@@ -447,6 +581,7 @@ export class PetCanvasEngine {
     } else {
       renderArms(ctx, {
         character: getCharacter(this.characterId),
+        sprites: this.images[this.characterId],
         leftHandPos: { x: this.leftX.value, y: this.leftY.value },
         leftExtendedAmount: this.leftExtSpring.value,
         keyStrikePulse: this.stateMachine.keyStrikePulse,
@@ -454,7 +589,6 @@ export class PetCanvasEngine {
         mouseButtons: this.stateMachine.mouseButtons,
         hideWorkingArms: stretchProgress > 0.01,
         wavePhase: null,
-        stretchProgress: 0,
         time: this.time
       });
     }
@@ -463,6 +597,119 @@ export class PetCanvasEngine {
     this.particles.render(ctx);
     if (this.bubbleMessage) {
       this._drawSpeechBubble(ctx, this.bubbleMessage, hoState ? getCharacter(this.handover.toId) : baseChar);
+    }
+
+    ctx.restore();
+  }
+
+  _drawLiftedState(ctx, char) {
+    const sprites = this.images[char.id];
+    const liftedImg = sprites?.lifted || sprites?.neutral;
+    if (!liftedImg) return;
+
+    const swing = this.dragSwing.value + Math.sin(this.time * 4.5) * 0.045;
+    const kickScaleY = 1.02 + Math.sin(this.time * 15) * 0.015;
+    const kickScaleX = 1.0 - (kickScaleY - 1.0) * 0.5;
+    const drawSize = 264;
+
+    ctx.save();
+    // 以头后衣领 (210, 142) 为支点做钟摆晃动，全身上到呆毛、下到玛丽珍小鞋完整悬空呈现
+    ctx.translate(210, 142);
+    ctx.rotate(swing);
+    ctx.scale(kickScaleX, kickScaleY);
+
+    // 悬空投影提示与柔和拖尾光晕
+    const grad = ctx.createRadialGradient(0, 62, 16, 0, 62, 108);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 62, 108, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.drawImage(liftedImg, -drawSize * 0.5, -88, drawSize, drawSize);
+    ctx.restore();
+  }
+
+  _drawPatOverlay(ctx, char) {
+    // 摸摸头时的头顶温柔粉光与漂浮爱心
+    ctx.save();
+    const pulse = 0.85 + Math.sin(this.time * 9) * 0.15;
+    const headGrad = ctx.createRadialGradient(210, 98, 8, 210, 98, 64);
+    headGrad.addColorStop(0, 'rgba(244, 114, 182, 0.28)');
+    headGrad.addColorStop(1, 'rgba(244, 114, 182, 0)');
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.arc(210, 98, 64 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 头顶 Q 弹爱抚波纹小爱心
+    ctx.font = '700 15px "Segoe UI", sans-serif';
+    ctx.fillStyle = char.theme.bowColor;
+    ctx.globalAlpha = 0.88;
+    ctx.textAlign = 'center';
+    ctx.fillText('♡', 210 + Math.sin(this.time * 5) * 6, 82 - Math.abs(Math.sin(this.time * 6)) * 5);
+    ctx.restore();
+  }
+
+  _drawWallDockState(ctx, char) {
+    const sprites = this.images[char.id];
+    if (!sprites) return;
+    const isRight = this.stateMachine.dockSide !== 'left';
+    const peek = clamp(this.wallPeek.value, 0, 1);
+    const expr = this.stateMachine.getExpression();
+    const bodyImg = sprites[expr] || sprites.neutral;
+    const wallX = isRight ? LOGICAL_WIDTH : 0;
+    const dir = isRight ? -1 : 1; // 向屏幕内部探出的方向
+    const sway = Math.sin(this.time * 2.2) * 0.025;
+
+    // 贴边挂壁露出深度：休息态露出头顶与扒边小手，探头态滑出张望
+    const bodyShift = dir * lerp(-48, 52, peek);
+    const tilt = dir * (lerp(0.22, 0.14, peek) + sway);
+    const drawSize = 246;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.clip();
+
+    ctx.save();
+    ctx.translate(wallX + bodyShift, 226);
+    ctx.rotate(tilt);
+    ctx.drawImage(bodyImg, -drawSize * 0.5, -drawSize * 0.52, drawSize, drawSize);
+
+    // 底部柔雾托底，柔和过渡立绘下摆切口
+    const mistGrad = ctx.createRadialGradient(0, drawSize * 0.44, 10, 0, drawSize * 0.44, 82);
+    mistGrad.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
+    mistGrad.addColorStop(0.6, 'rgba(240, 246, 255, 0.78)');
+    mistGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, drawSize * 0.44, 82, 26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 位于胸侧/肩下高度的扒边小爪手，贴合窗口边沿且绝不遮挡脸颊
+    const pawX = wallX + dir * lerp(9, 12, peek);
+    for (const py of [232, 272]) {
+      ctx.save();
+      ctx.translate(pawX, py);
+      ctx.beginPath();
+      ctx.ellipse(-dir * 3, 0, 6, 8.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = char.theme.laceColor;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = char.theme.outline;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(dir * 3, 0, 8, 6, 0, 0, Math.PI * 2);
+      ctx.fillStyle = char.theme.skin;
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = char.theme.outline;
+      ctx.stroke();
+      ctx.restore();
     }
 
     ctx.restore();
@@ -535,15 +782,17 @@ export class PetCanvasEngine {
     ctx.restore();
   }
 
-  _drawSpeechBubble(ctx, text, char) {
+  _drawSpeechBubble(ctx, text, char, customBx = null, customBy = null) {
     ctx.save();
     ctx.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
     const paddingX = 12;
     const textW = ctx.measureText(text).width;
     const boxW = textW + paddingX * 2;
     const boxH = 26;
-    const bx = Math.min(LOGICAL_WIDTH - boxW - 10, Math.max(10, 298 - boxW * 0.3));
-    const by = 36;
+    const bx = customBx !== null
+      ? clamp(customBx, 10, LOGICAL_WIDTH - boxW - 10)
+      : Math.min(LOGICAL_WIDTH - boxW - 10, Math.max(10, 298 - boxW * 0.3));
+    const by = customBy !== null ? customBy : 36;
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.strokeStyle = char.theme.bowColor;

@@ -1,3 +1,37 @@
+const SHARED_HAND_SPRITES = {
+  type: {
+    pivotX: 71,
+    pivotY: 40,
+    palmX: 164,
+    palmY: 184,
+    scale: 0.20,
+    sleeveCap: { a: [102, 25], b: [20, 96], dir: [-60, -160], taper: 0.80 }
+  },
+  mouse: {
+    pivotX: 178,
+    pivotY: 44,
+    palmX: 98,
+    palmY: 200,
+    scale: 0.20,
+    sleeveCap: { a: [141, 31], b: [236, 100], dir: [60, -160], taper: 0.80 }
+  }
+};
+
+const SHARED_BODY_ANCHORS = {
+  bodyCenterX: 210,
+  bodyBottomY: 330,
+  bodyWidth: 256,
+  bodyHeight: 256,
+  leftShoulder: { x: 169, y: 248 },
+  rightShoulder: { x: 248, y: 248 },
+  mouseShoulder: { x: 169, y: 248 },
+  typeShoulder: { x: 248, y: 248 },
+  stretchLeftShoulder: { x: 184, y: 244 },
+  stretchRightShoulder: { x: 236, y: 244 },
+  leftRestHand: { x: 248, y: 266 },
+  handSprites: SHARED_HAND_SPRITES
+};
+
 export const CHARACTERS = {
   whale: {
     id: 'whale',
@@ -11,6 +45,9 @@ export const CHARACTERS = {
       daze: '../../assets/characters/whale/daze.png',
       stretch: '../../assets/characters/whale/stretch.png',
       wave: '../../assets/characters/whale/wave.png',
+      lifted: '../../assets/characters/whale/lifted.png',
+      handType: '../../assets/characters/whale/hand_type.png',
+      handMouse: '../../assets/characters/whale/hand_mouse.png',
       accessory: '../../assets/characters/whale/tail.png'
     },
     accessoryType: 'tail',
@@ -29,7 +66,7 @@ export const CHARACTERS = {
       mouseBody: '#F8FBFF',
       mouseAccent: '#38BDF8',
       mouseOutline: '#2B3A67',
-      sleeveMain: '#2C3456',
+      sleeveMain: '#30385F',
       sleeveLight: '#3E4B78',
       sleeveDark: '#1E2440',
       sleeveGold: '#D8B979',
@@ -44,15 +81,7 @@ export const CHARACTERS = {
       particleColors: ['#7DD3FC', '#38BDF8', '#BAE6FD', '#FFFFFF']
     },
     anchors: {
-      bodyCenterX: 210,
-      bodyBottomY: 330,
-      bodyWidth: 256,
-      bodyHeight: 256,
-      leftShoulder: { x: 162, y: 252 },
-      rightShoulder: { x: 258, y: 252 },
-      stretchLeftShoulder: { x: 184, y: 244 },
-      stretchRightShoulder: { x: 236, y: 244 },
-      leftRestHand: { x: 172, y: 266 },
+      ...SHARED_BODY_ANCHORS,
       accessory: { x: 112, y: 224, width: 112, height: 112, pivotX: 0.78, pivotY: 0.72 }
     }
   },
@@ -68,6 +97,9 @@ export const CHARACTERS = {
       daze: '../../assets/characters/starlight/daze.png',
       stretch: '../../assets/characters/starlight/stretch.png',
       wave: '../../assets/characters/starlight/wave.png',
+      lifted: '../../assets/characters/starlight/lifted.png',
+      handType: '../../assets/characters/starlight/hand_type.png',
+      handMouse: '../../assets/characters/starlight/hand_mouse.png',
       accessory: '../../assets/characters/starlight/halo.png'
     },
     accessoryType: 'halo',
@@ -86,7 +118,7 @@ export const CHARACTERS = {
       mouseBody: '#FDFBFF',
       mouseAccent: '#A78BFA',
       mouseOutline: '#382B5E',
-      sleeveMain: '#3B305E',
+      sleeveMain: '#3C3B67',
       sleeveLight: '#4F427C',
       sleeveDark: '#292045',
       sleeveGold: '#E2C686',
@@ -101,15 +133,7 @@ export const CHARACTERS = {
       particleColors: ['#E9D5FF', '#C084FC', '#FDE68A', '#93C5FD']
     },
     anchors: {
-      bodyCenterX: 210,
-      bodyBottomY: 330,
-      bodyWidth: 256,
-      bodyHeight: 256,
-      leftShoulder: { x: 162, y: 252 },
-      rightShoulder: { x: 258, y: 252 },
-      stretchLeftShoulder: { x: 184, y: 244 },
-      stretchRightShoulder: { x: 236, y: 244 },
-      leftRestHand: { x: 172, y: 266 },
+      ...SHARED_BODY_ANCHORS,
       accessory: { x: 210, y: 96, width: 132, height: 132, pivotX: 0.5, pivotY: 0.5 }
     }
   }

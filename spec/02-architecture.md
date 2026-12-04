@@ -45,7 +45,7 @@ flowchart LR
 ## 2. 目录结构
 
 ```text
-pet_cat/
+TapMate/
 ├── AGENTS.md
 ├── package.json
 ├── spec/
@@ -113,14 +113,20 @@ pet_cat/
 
 ## 4. 美术分层与坐标规范
 
-1. **透明画布规格**：每个角色的所有表情立绘（`neutral.png`、`blink.png`、`yawn.png`、`daze.png`、`stretch.png`、`wave.png`）统一标准化为 `512 × 512` 透明 PNG，人物底部统一对齐至 `y = 488`、水平居中，确保表情差分切换零像素跳变；伸懒腰 (`STRETCH`) 使用双侧去垂臂的 `stretch.png` + 肩后动态高举双臂，换班挥手 (`wave`) 使用单侧去右垂臂的 `wave.png` + 动态挥手，确保任意动作均严格保持双臂数量一致。
-2. **绿幕去背与本地表情合成管线**（`scripts/process-assets.py`）：
-   - 原始生成图采用纯亮绿背景（`#00FF00`），通过强纯绿种子与四边连通洪泛去背（覆盖发丝/呆毛/星环内封闭绿孔）+ 边缘 Green Despill 消除绿边，100% 保留白色蕾丝与眼睛高光。
+1. **透明画布规格与原画级手部贴图**：
+   - 每个角色表情立绘（`neutral.png`、`blink.png`、`yawn.png`、`daze.png`、`stretch.png`、`wave.png`）统一标准化为 `512 × 512` 透明 PNG，人物底部统一对齐至 `y = 488`、水平居中，确保表情差分切换零像素跳变；伸懒腰 (`STRETCH`) 使用原画级完整 `stretch.png`，换班挥手 (`wave`) 使用单侧去右垂臂的 `wave.png` + 动态挥手；拖拽拎起 (`DRAGGED`) 使用全身上到下完整居中的 `512 × 512` `lifted.png`。
+   - 桌面上左鼠右键盘对称互换（180° 翻转朝外）：左侧握鼠标右手采用 Q 版短指 `hand_mouse.png`，右侧敲键盘左手采用镜像后 Q 版 `hand_type.png`（`256 × 256`）；渲染缩放严格随人物 `anchors.bodyWidth / 256` 等比联动（当前基准 `scale = 0.195`）并配合 `sleeveCap` 向肩端收窄续接（`taper = 0.78`），确保手部与袖管粗细完全跟随人物 UI 比例。
+   - 主进程新增 `pet:dock-state` IPC 通道在拖动结束接近显示器左/右边缘时同步 `left` / `right` / `null` 挂壁状态给渲染层触发 `WALL_HANG` / `WALL_PEEK` 动画，托盘菜单提供「互动预览」入口。
+2. **Windows 免黑框 `.exe` 打包规范**：
+   - `native/InputHook.cs` 使用 `/target:exe` 编译以保障 `Console.OutputEncoding` 与 `stdout` 管道正常通信（实测 `/target:winexe` 无控制台句柄会导致设置编码抛出 `IOException`），由主进程 `input-bridge.js` 通过 `spawn(..., { windowsHide: true })` 隐藏拉起，彻底消除控制台黑框。
+   - 主进程通过 `app && app.isPackaged` 自动切换开发目录与 `process.resourcesPath` 路径，通过 `electron-builder`（配置 `signAndEditExecutable: false`、`assets/app-icon.ico` 与 `extraResources`）输出绿色免安装版（`dist/win-unpacked/TapMate.exe`）与单文件便携版（`dist/TapMate-1.0.0-portable.exe`）。
+3. **绿幕去背与本地表情合成管线**（`scripts/process-assets.py`）：
+   - 原始生成图采用纯亮绿背景（`#00FF00`），通过强纯绿种子与四边连通洪泛去背（覆盖发丝/呆毛/星环内封闭绿孔）+ 边缘 Green Despill 消除绿边，100% 保留白色蕾丝与眼睛高光；同时优先保留已生成的 `hand_type_raw.png`、`hand_mouse_raw.png`、`stretch_raw.png` 原画素材。
    - 针对对齐后的角色面部区域，支持基于刘海发丝保护掩码与周围皮肤邻域扩散修复（Inpainting）的本地表情差分迁移与矢量超采样合成。
-3. **Canvas 逻辑坐标系与防穿帮裁剪**：主画布逻辑尺寸固定为 `420 × 380`（按 `devicePixelRatio` 高分屏放大绘制），分层渲染顺序如下：
-   1. 后景柔光与幻想气泡（伸懒腰时先于角色绘制肩后高举双臂）
+4. **Canvas 逻辑坐标系与防穿帮裁剪**：主画布逻辑尺寸固定为 `420 × 380`（按 `devicePixelRatio` 高分屏放大绘制），分层渲染顺序如下：
+   1. 后景柔光与幻想气泡
    2. 角色后景配件（鲸鱼娘动态尾巴 / 星光娘悬浮旋转星环）
-   3. 角色主体与表情立绘（正常坐姿启用桌面下缘裁剪遮罩隐藏原画垂手与裙摆；空中换班跃起时自动叠加云朵柔光托底）
+   3. 角色主体与表情立绘（正常坐姿启用桌面下缘裁剪遮罩隐藏原画垂手与裙摆；`STRETCH` 直接使用由泡芙袖自然高举双臂的 `stretch.png`；空中换班跃起时自动叠加云朵柔光托底）
    4. 前景斜透视桌面 + 4 分区发光小机械键盘 + 鼠标垫 + 迷你无线鼠标
-   5. 柔性左手（收回身前桌后 / 伸出敲击）与柔性右手（随鼠标同步移动与点击）
+   5. 原画级左手贴图（闲置收回桌后 / 按键伸出敲击）与右手贴图（随鼠标同步移动与点击）
    6. 前景粒子特效（水花 / 泡泡 / 星屑 / 爱心 / 泪珠 / Zzz）与换班小气泡

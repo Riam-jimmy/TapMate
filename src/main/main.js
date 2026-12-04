@@ -13,7 +13,8 @@ const DEFAULT_SETTINGS = {
   scale: 1.0,
   characterId: 'whale',
   alwaysOnTop: true,
-  clickThrough: false
+  clickThrough: false,
+  dockSide: null
 };
 
 let mainWindow = null;
@@ -81,6 +82,52 @@ function syncSettingsToRenderer() {
   mainWindow.webContents.send('pet:settings', settings);
 }
 
+function syncDockStateToRenderer() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('pet:dock-state', { side: settings.dockSide || null });
+}
+
+function applyDockSide(side, { nudgeIfUndocked = false } = {}) {
+  const scale = settings.scale || 1.0;
+  const width = Math.round(BASE_WIDTH * scale);
+  const height = Math.round(BASE_HEIGHT * scale);
+  const curX = typeof settings.x === 'number' ? settings.x : 0;
+  const curY = typeof settings.y === 'number' ? settings.y : 0;
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(curX + width / 2),
+    y: Math.round(curY + height / 2)
+  }) || screen.getPrimaryDisplay();
+  const area = display.workArea;
+
+  if (side === 'left' || side === 'right') {
+    const snapX = side === 'left' ? area.x : area.x + area.width - width;
+    const minY = area.y - Math.round(height * 0.12);
+    const maxY = area.y + area.height - Math.round(height * 0.72);
+    const snapY = Math.max(minY, Math.min(maxY, Math.round(curY)));
+    settings.dockSide = side;
+    settings.x = snapX;
+    settings.y = snapY;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBounds({ x: snapX, y: snapY, width, height });
+    }
+  } else {
+    settings.dockSide = null;
+    if (nudgeIfUndocked) {
+      const safeX = Math.max(area.x + 24, Math.min(area.x + area.width - width - 24, Math.round(curX)));
+      const safeY = Math.max(area.y + 16, Math.min(area.y + area.height - height - 16, Math.round(curY)));
+      settings.x = safeX;
+      settings.y = safeY;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBounds({ x: safeX, y: safeY, width, height });
+      }
+    }
+  }
+
+  saveSettings();
+  syncDockStateToRenderer();
+  if (trayManager) trayManager.refreshMenu();
+}
+
 function createWindow() {
   const scale = settings.scale || 1.0;
   const width = Math.round(BASE_WIDTH * scale);
@@ -138,6 +185,7 @@ function createWindow() {
 
   mainWindow.webContents.on('did-finish-load', () => {
     syncSettingsToRenderer();
+    syncDockStateToRenderer();
     applyMouseIgnore(false);
 
     if (process.argv.includes('--smoke-test') && !process.argv.includes('--capture-previews')) {
@@ -201,6 +249,14 @@ function setupTray() {
         mainWindow.webContents.send('pet:command', { type: 'idle-action', action });
       }
     },
+    triggerPat: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pet:command', { type: 'pat' });
+      }
+    },
+    setDockSide: (side) => {
+      applyDockSide(side, { nudgeIfUndocked: side === null });
+    },
     resetPosition: () => {
       const scale = settings.scale || 1.0;
       const width = Math.round(BASE_WIDTH * scale);
@@ -208,10 +264,13 @@ function setupTray() {
       const pos = getDefaultWindowPosition(width, height);
       settings.x = pos.x;
       settings.y = pos.y;
+      settings.dockSide = null;
       saveSettings();
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setBounds({ x: pos.x, y: pos.y, width, height });
       }
+      syncDockStateToRenderer();
+      if (trayManager) trayManager.refreshMenu();
     },
     quit: () => app.quit()
   });
@@ -238,7 +297,24 @@ function registerIpc() {
   });
 
   ipcMain.on('window:drag-end', () => {
-    saveSettings();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      saveSettings();
+      return;
+    }
+    const bounds = mainWindow.getBounds();
+    const display = screen.getDisplayNearestPoint({
+      x: Math.round(bounds.x + bounds.width / 2),
+      y: Math.round(bounds.y + bounds.height / 2)
+    }) || screen.getPrimaryDisplay();
+    const area = display.workArea;
+    const dockThreshold = 28;
+    if (bounds.x <= area.x + dockThreshold) {
+      applyDockSide('left');
+    } else if (bounds.x + bounds.width >= area.x + area.width - dockThreshold) {
+      applyDockSide('right');
+    } else {
+      applyDockSide(null);
+    }
   });
 
   ipcMain.on('window:show-context-menu', () => {
@@ -270,7 +346,7 @@ function registerIpc() {
 
 const isTestMode = process.argv.includes('--capture-previews') || process.argv.includes('--smoke-test');
 if (isTestMode) {
-  app.setPath('userData', path.join(require('os').tmpdir(), 'pet-cat-test-profile'));
+  app.setPath('userData', path.join(require('os').tmpdir(), 'tapmate-test-profile'));
 }
 
 const gotSingleInstanceLock = isTestMode ? true : app.requestSingleInstanceLock();

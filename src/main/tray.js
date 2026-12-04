@@ -1,4 +1,4 @@
-const { Tray, Menu, nativeImage } = require('electron');
+const { app, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -59,6 +59,15 @@ function buildContextMenuTemplate(getSettings, actions) {
       ]
     },
     {
+      label: '互动动作预览',
+      submenu: [
+        { label: '摸摸头', click: () => actions.triggerPat() },
+        { label: '左侧边缘挂壁探头', click: () => actions.setDockSide('left') },
+        { label: '右侧边缘挂壁探头', click: () => actions.setDockSide('right') },
+        { label: '解除挂壁回桌面', enabled: Boolean(settings.dockSide), click: () => actions.setDockSide(null) }
+      ]
+    },
+    {
       label: '重置窗口位置',
       click: () => actions.resetPosition()
     },
@@ -71,14 +80,16 @@ function buildContextMenuTemplate(getSettings, actions) {
 }
 
 function createTrayManager(getSettings, actions) {
-  const iconPath = path.resolve(__dirname, '..', '..', 'assets', 'tray-icon.png');
+  const iconPath = app && app.isPackaged
+    ? path.join(process.resourcesPath, 'assets', 'tray-icon.png')
+    : path.resolve(__dirname, '..', '..', 'assets', 'tray-icon.png');
   let icon = nativeImage.createEmpty();
   if (fs.existsSync(iconPath)) {
     icon = nativeImage.createFromPath(iconPath);
   }
 
   const tray = new Tray(icon);
-  tray.setToolTip('pet_cat 桌面宠物');
+  tray.setToolTip('TapMate 桌面宠物');
 
   function refreshMenu() {
     const template = buildContextMenuTemplate(getSettings, actions);

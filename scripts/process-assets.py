@@ -119,12 +119,13 @@ def find_bbox(img: Image.Image, alpha_threshold: int = 16):
     return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
 
 
-def place_using_reference_transform(img: Image.Image, ref_bbox, ref_src_size) -> Image.Image:
+def place_using_reference_transform(img: Image.Image, ref_bbox, ref_src_size, canvas_size: int = CANVAS_SIZE) -> Image.Image:
     """使用 neutral 的基准 bbox 与缩放因子放置表情差分，确保像素级无跳变"""
     rx0, ry0, rx1, ry1 = ref_bbox
     rw = max(1, rx1 - rx0)
     rh = max(1, ry1 - ry0)
-    scale = min(TARGET_FG_HEIGHT / rh, 420.0 / rw)
+    scale_factor = canvas_size / float(CANVAS_SIZE)
+    scale = min((TARGET_FG_HEIGHT * scale_factor) / rh, (420.0 * scale_factor) / rw)
 
     # 若差分图与 neutral 原始分辨率不同，先缩放到一致分辨率
     if img.size != ref_src_size:
@@ -137,10 +138,10 @@ def place_using_reference_transform(img: Image.Image, ref_bbox, ref_src_size) ->
     ref_cx_scaled = ((rx0 + rx1) * 0.5) * scale
     ref_bottom_scaled = ry1 * scale
 
-    paste_x = int(round(CANVAS_SIZE * 0.5 - ref_cx_scaled))
-    paste_y = int(round(BASE_BOTTOM_Y - ref_bottom_scaled))
+    paste_x = int(round(canvas_size * 0.5 - ref_cx_scaled))
+    paste_y = int(round((BASE_BOTTOM_Y * scale_factor) - ref_bottom_scaled))
 
-    canvas = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (0, 0, 0, 0))
+    canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
     canvas.alpha_composite(scaled, (paste_x, paste_y))
     return canvas
 
@@ -213,9 +214,32 @@ def process_character(char_id: str, accessory_name: str):
     stretch_path = raw_char / "stretch_raw.png"
     if stretch_path.exists():
         cleaned = remove_chroma_green(Image.open(stretch_path))
-        aligned = place_stretch_aligned(cleaned, neutral_final)
-        aligned.save(out_char / "stretch.png")
-        print(f"[OK] {char_id}/stretch.png")
+        # 优先尝试与 neutral 完全同比例对齐；若高举双臂超出画布顶部再自适应缩放
+        aligned_ref = place_using_reference_transform(cleaned, ref_bbox, ref_src_size)
+        sx0, sy0, sx1, sy1 = find_bbox(aligned_ref)
+        if sy0 >= 8:
+            aligned_ref.save(out_char / "stretch.png")
+        else:
+            aligned = place_stretch_aligned(cleaned, neutral_final)
+            aligned.save(out_char / "stretch.png")
+        print(f"[OK] {char_id}/stretch.png (from stretch_raw)")
+
+    lifted_path = raw_char / "lifted_raw.png"
+    if lifted_path.exists():
+        cleaned = remove_chroma_green(Image.open(lifted_path))
+        lifted_final = place_accessory(cleaned, CANVAS_SIZE)
+        lifted_final.save(out_char / "lifted.png")
+        lx0, ly0, lx1, ly1 = find_bbox(lifted_final)
+        print(f"[OK] {char_id}/lifted.png bbox=({lx0},{ly0},{lx1},{ly1})")
+
+    for hand_name in ("hand_type", "hand_mouse"):
+        hand_path = raw_char / f"{hand_name}_raw.png"
+        if hand_path.exists():
+            cleaned = remove_chroma_green(Image.open(hand_path))
+            hand_final = place_accessory(cleaned, 256)
+            hand_final.save(out_char / f"{hand_name}.png")
+            hx0, hy0, hx1, hy1 = find_bbox(hand_final)
+            print(f"[OK] {char_id}/{hand_name}.png bbox=({hx0},{hy0},{hx1},{hy1})")
 
     acc_path = raw_char / f"{accessory_name}_raw.png"
     if acc_path.exists():
@@ -228,22 +252,31 @@ def process_character(char_id: str, accessory_name: str):
 def build_tray_icon():
     whale_neutral = OUT_DIR / "whale" / "neutral.png"
     if not whale_neutral.exists():
-        print("[SKIP] 尚未生成 whale/neutral.png，跳过托盘图标")
+        print("[SKIP] 尚未生成 whale/neutral.png，跳过托盘与桌面图标")
         return
     img = Image.open(whale_neutral)
     x0, y0, x1, y1 = find_bbox(img)
     w = x1 - x0
     h = y1 - y0
-    # 截取偏上方的 Q 版萌脸区域作为托盘图标
+    # 截取偏上方的 Q 版萌脸区域作为托盘与 .exe 应用图标
     side = int(min(w, h) * 0.72)
     cx = (x0 + x1) // 2
     crop_x0 = max(0, cx - side // 2)
     crop_y0 = max(0, y0 + int(h * 0.06))
     crop_x1 = min(img.width, crop_x0 + side)
     crop_y1 = min(img.height, crop_y0 + side)
-    head = img.crop((crop_x0, crop_y0, crop_x1, crop_y1)).resize((64, 64), Image.Resampling.LANCZOS)
-    head.save(TRAY_ICON_PATH)
+    head_crop = img.crop((crop_x0, crop_y0, crop_x1, crop_y1))
+
+    head_crop.resize((64, 64), Image.Resampling.LANCZOS).save(TRAY_ICON_PATH)
     print(f"[OK] {TRAY_ICON_PATH}")
+
+    ico_path = ROOT / "assets" / "app-icon.ico"
+    head_crop.resize((256, 256), Image.Resampling.LANCZOS).save(
+        ico_path,
+        format="ICO",
+        sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+    )
+    print(f"[OK] {ico_path}")
 
 
 def _build_bangs_mask(arr: np.ndarray, char_id: str) -> np.ndarray:
@@ -542,41 +575,194 @@ def _remove_side_arm(arr: np.ndarray, char_id: str, side: str) -> np.ndarray:
             else:
                 work[y, x, 3] = 0.0
 
-    # 用柔和羽化边界融合回原图，再沿胸衣腰身补细描边
+    # 用柔和羽化边界融合回原图，保持顺滑无硬线
     mask_blur = Image.fromarray((arm_mask.astype(np.uint8) * 255), mode="L").filter(ImageFilter.GaussianBlur(1.5))
     bm = (np.array(mask_blur, dtype=np.float32) / 255.0)[:, :, None]
     blended = out.astype(np.float32) * (1.0 - bm) + work * bm
 
-    for y in range(318, 434):
-        edge_x = int(round(196.0 - 16.0 * np.clip((y - 318.0) / 97.0, 0.0, 1.0))) if side == "left" else int(round(306.0 + 15.0 * np.clip((y - 318.0) / 97.0, 0.0, 1.0)))
-        dx = -1 if side == "left" else 1
-        for k in (0, 1):
-            px = edge_x + dx * k
-            if 0 <= px < w and blended[y, px, 3] > 180:
-                outline_rgb = np.array([42.0, 46.0, 82.0], dtype=np.float32)
-                w_mix = 0.72 if k == 0 else 0.35
-                blended[y, px, :3] = blended[y, px, :3] * (1.0 - w_mix) + outline_rgb * w_mix
-
     return np.clip(blended, 0, 255).astype(np.uint8)
 
 
-def synthesize_armless_sprites():
-    """生成无垂臂的 stretch.png（双侧移除）与 wave.png（右侧移除），彻底解决四只手问题"""
-    for char_id in ("whale", "starlight"):
-        blink_path = OUT_DIR / char_id / "blink.png"
-        if not blink_path.exists():
-            continue
-        blink_arr = np.array(Image.open(blink_path).convert("RGBA"))
+def _keep_largest_component(alpha_mask: np.ndarray) -> np.ndarray:
+    """BFS 连通域过滤，仅保留最大主体，彻底清除袖边悬浮发丝与杂点"""
+    h, w = alpha_mask.shape
+    visited = np.zeros((h, w), dtype=bool)
+    best_pixels = []
 
-        # wave.png: 仅移除右侧垂臂，供换班挥手使用
+    ys_fg, xs_fg = np.where(alpha_mask)
+    if len(xs_fg) == 0:
+        return alpha_mask
+
+    for sy, sx in zip(ys_fg.tolist(), xs_fg.tolist()):
+        if visited[sy, sx]:
+            continue
+        comp = []
+        q = deque([(sy, sx)])
+        visited[sy, sx] = True
+        while q:
+            cy, cx = q.popleft()
+            comp.append((cy, cx))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dy == 0 and dx == 0:
+                        continue
+                    ny, nx = cy + dy, cx + dx
+                    if 0 <= ny < h and 0 <= nx < w and not visited[ny, nx] and alpha_mask[ny, nx]:
+                        visited[ny, nx] = True
+                        q.append((ny, nx))
+        if len(comp) > len(best_pixels):
+            best_pixels = comp
+
+    keep = np.zeros((h, w), dtype=bool)
+    if best_pixels:
+        ys_k, xs_k = zip(*best_pixels)
+        keep[np.array(ys_k), np.array(xs_k)] = True
+    return keep
+
+
+def _extract_forearm_from_hi_res(hi_res_rgba: Image.Image, char_id: str, side: str) -> tuple[Image.Image, dict]:
+    """从 1024x1024 对齐原画中精准提取单只前臂（深色收口袖+金十字边+多层白蕾丝+五指小手）"""
+    # 512x512 对齐坐标系下的精准前臂多边形顶点，放大 2x 映射到 1024x1024
+    if side == "left":
+        poly_512 = [
+            (164, 353), (146, 370), (128, 392), (125, 412),
+            (116, 422), (118, 433), (103, 456), (105, 469),
+            (118, 469), (126, 467), (140, 467), (144, 452),
+            (147, 442), (149, 433), (158, 426), (165, 408),
+            (170, 386), (180, 370), (188, 356)
+        ]
+    else:
+        poly_512 = [
+            (324, 356), (332, 372), (341, 389), (347, 409),
+            (353, 427), (363, 435), (364, 445), (370, 466),
+            (385, 467), (398, 469), (407, 468),
+            (409, 455), (387, 431), (389, 421), (387, 412),
+            (384, 392), (366, 370), (348, 352)
+        ]
+
+    poly_1024 = [(x * 2, y * 2) for x, y in poly_512]
+    mask_img = Image.new("L", hi_res_rgba.size, 0)
+    ImageDraw.Draw(mask_img).polygon(poly_1024, fill=255)
+    mask_img = mask_img.filter(ImageFilter.GaussianBlur(0.7))
+
+    arr = np.array(hi_res_rgba, dtype=np.float32)
+    m = np.array(mask_img, dtype=np.float32) / 255.0
+
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    yy = np.arange(arr.shape[0])[:, None]
+
+    # 1) 剔除长发颜色（严格保护纯白蕾丝袖口：min(r,g,b)>205 且色差小绝不删）
+    is_pure_white = (np.minimum(np.minimum(r, g), b) > 202.0) & (np.abs(r - b) < 22.0)
+    if char_id == "whale":
+        is_bright_hair = (b > 128.0) & ((b - r) > 24.0) & (g > 70.0) & (~is_pure_white)
+    else:
+        is_bright_hair = (b > 152.0) & ((b - r) > 16.0) & (r < 212.0) & (~is_pure_white)
+    # 剔除最底部拇指旁带进的一小块深色裙角（y > 878 内深色像素）
+    is_skirt_corner = (yy > 878) & (r < 110.0) & (g < 110.0) & (b < 145.0)
+
+    m = np.where((yy < 880) & is_bright_hair, 0.0, m)
+    m = np.where(is_skirt_corner, 0.0, m)
+
+    # 肘部接口最上端 14px 做柔和渐变过渡
+    top_y = 706.0
+    top_fade = np.clip((yy - top_y) / 14.0, 0.0, 1.0)
+    m = m * top_fade
+
+    arr[:, :, 3] = arr[:, :, 3] * m
+
+    # 仅保留最大主连通组件消除所有悬浮发丝/杂点
+    keep = _keep_largest_component(arr[:, :, 3] > 32)
+    arr[:, :, 3] = np.where(keep, arr[:, :, 3], 0.0)
+
+    ys_nz, xs_nz = np.where(arr[:, :, 3] > 28)
+    if len(xs_nz) == 0:
+        return Image.new("RGBA", (256, 256), (0, 0, 0, 0)), {}
+
+    x0, y0, x1, y1 = int(xs_nz.min()), int(ys_nz.min()), int(xs_nz.max()) + 1, int(ys_nz.max()) + 1
+    cropped = Image.fromarray(np.clip(arr[y0:y1, x0:x1], 0, 255).astype(np.uint8), mode="RGBA")
+
+    fg_w, fg_h = cropped.size
+    scale = min((256 * 0.88) / fg_w, (256 * 0.88) / fg_h)
+    nw = max(1, int(round(fg_w * scale)))
+    nh = max(1, int(round(fg_h * scale)))
+    resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
+
+    canvas = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    px = (256 - nw) // 2
+    py = (256 - nh) // 2
+    canvas.alpha_composite(resized, (px, py))
+
+    c_arr = np.array(canvas)
+    cy_all, cx_all = np.where(c_arr[:, :, 3] > 32)
+    bbox = (int(cx_all.min()), int(cy_all.min()), int(cx_all.max()) + 1, int(cy_all.max()) + 1)
+
+    top_band = cy_all <= (bbox[1] + int((bbox[3] - bbox[1]) * 0.14))
+    bot_band = cy_all >= (bbox[3] - int((bbox[3] - bbox[1]) * 0.22))
+    pivot = (round(float(cx_all[top_band].mean()), 1), round(float(cy_all[top_band].mean()), 1))
+    palm = (round(float(cx_all[bot_band].mean()), 1), round(float(cy_all[bot_band].mean()), 1))
+
+    return canvas, {"bbox": bbox, "pivot": pivot, "palm": palm}
+
+
+def synthesize_armless_sprites():
+    """生成无垂臂 wave.png，并基于 1024px 原画提取手部合成手部贴图与原画级高举双臂 stretch.png"""
+    for char_id in ("whale", "starlight"):
+        neutral_raw_path = RAW_DIR / char_id / "neutral_raw.png"
+        blink_path = OUT_DIR / char_id / "blink.png"
+        if not neutral_raw_path.exists() or not blink_path.exists():
+            continue
+
+        hand_type_raw_path = RAW_DIR / char_id / "hand_type_raw.png"
+        hand_mouse_raw_path = RAW_DIR / char_id / "hand_mouse_raw.png"
+        if hand_type_raw_path.exists() and hand_mouse_raw_path.exists():
+            for h_name in ("hand_type", "hand_mouse"):
+                h_arr = np.array(Image.open(OUT_DIR / char_id / f"{h_name}.png").convert("RGBA"))
+                hy_all, hx_all = np.where(h_arr[:, :, 3] > 32)
+                hbbox = (int(hx_all.min()), int(hy_all.min()), int(hx_all.max()) + 1, int(hy_all.max()) + 1)
+                top_b = hy_all <= (hbbox[1] + int((hbbox[3] - hbbox[1]) * 0.14))
+                bot_b = hy_all >= (hbbox[3] - int((hbbox[3] - hbbox[1]) * 0.25))
+                hpivot = (round(float(hx_all[top_b].mean()), 1), round(float(hy_all[top_b].mean()), 1))
+                hpalm = (round(float(hx_all[bot_b].mean()), 1), round(float(hy_all[bot_b].mean()), 1))
+                print(f"[INFO] {char_id}/{h_name}.png (from raw) bbox={hbbox} pivot={hpivot} palm={hpalm}")
+        else:
+            neutral_clean_hi = remove_chroma_green(Image.open(neutral_raw_path))
+            ref_bbox_hi = find_bbox(neutral_clean_hi)
+            hi_aligned = place_using_reference_transform(neutral_clean_hi, ref_bbox_hi, neutral_clean_hi.size, canvas_size=1024)
+
+            hand_type_img, info_l = _extract_forearm_from_hi_res(hi_aligned, char_id, "left")
+            hand_mouse_img, info_r = _extract_forearm_from_hi_res(hi_aligned, char_id, "right")
+
+            hand_type_img.save(OUT_DIR / char_id / "hand_type.png")
+            hand_mouse_img.save(OUT_DIR / char_id / "hand_mouse.png")
+            print(f"[OK] {char_id}/hand_type.png bbox={info_l.get('bbox')} pivot={info_l.get('pivot')} palm={info_l.get('palm')}")
+            print(f"[OK] {char_id}/hand_mouse.png bbox={info_r.get('bbox')} pivot={info_r.get('pivot')} palm={info_r.get('palm')}")
+
+        blink_arr = np.array(Image.open(blink_path).convert("RGBA"))
         wave_arr = _remove_side_arm(blink_arr, char_id, "right")
         Image.fromarray(wave_arr, mode="RGBA").save(OUT_DIR / char_id / "wave.png")
         print(f"[OK] {char_id}/wave.png (synthesized)")
 
-        # stretch.png: 双侧移除垂臂，供伸懒腰高举双臂使用
-        stretch_arr = _remove_side_arm(wave_arr, char_id, "left")
-        Image.fromarray(stretch_arr, mode="RGBA").save(OUT_DIR / char_id / "stretch.png")
-        print(f"[OK] {char_id}/stretch.png (synthesized)")
+        stretch_raw_path = RAW_DIR / char_id / "stretch_raw.png"
+        if not stretch_raw_path.exists():
+            armless_arr = _remove_side_arm(wave_arr, char_id, "left")
+            body_img = Image.fromarray(armless_arr, mode="RGBA")
+
+            stretch_canvas = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (0, 0, 0, 0))
+
+            # FLIP_TOP_BOTTOM 后袖根天然在右下/左下身体侧、手掌朝左上/右上高举；
+            # 略微向外张开 (+12 / -12 度)，使金线袖管、白蕾丝袖口与五指小手完整舒展在耳饰外上方
+            arm_l = hand_type_img.transpose(Image.Transpose.FLIP_TOP_BOTTOM).rotate(12, resample=Image.Resampling.BICUBIC, expand=True)
+            arm_l_scaled = arm_l.resize((int(arm_l.width * 0.76), int(arm_l.height * 0.76)), Image.Resampling.LANCZOS)
+
+            arm_r = hand_mouse_img.transpose(Image.Transpose.FLIP_TOP_BOTTOM).rotate(-12, resample=Image.Resampling.BICUBIC, expand=True)
+            arm_r_scaled = arm_r.resize((int(arm_r.width * 0.76), int(arm_r.height * 0.76)), Image.Resampling.LANCZOS)
+
+            # 贴在角色长卷发背后斜上方，手掌高举至头两侧上方完整露出不被遮挡
+            stretch_canvas.alpha_composite(arm_l_scaled, (10, 88))
+            stretch_canvas.alpha_composite(arm_r_scaled, (CANVAS_SIZE - 10 - arm_r_scaled.width, 88))
+            stretch_canvas.alpha_composite(body_img, (0, 0))
+            stretch_canvas.save(OUT_DIR / char_id / "stretch.png")
+            print(f"[OK] {char_id}/stretch.png (original-art stretch composed)")
 
 
 def main():

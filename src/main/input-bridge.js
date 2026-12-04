@@ -1,3 +1,4 @@
+const { app } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -18,6 +19,9 @@ class InputBridge {
   }
 
   getHookExecutablePath() {
+    if (app && app.isPackaged) {
+      return path.join(process.resourcesPath, 'native', 'input-hook.exe');
+    }
     return path.resolve(__dirname, '..', '..', 'native', 'input-hook.exe');
   }
 

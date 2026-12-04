@@ -70,3 +70,41 @@ test('深度闲置 45s 进入 DOZE 打盹，输入后触发惊醒 STARTLED 再�
   sm.update(0.3, 46300);
   assert.equal(sm.mode, 'ACTIVE');
 });
+
+test('拖拽拎起、摸摸头连点续期与边缘挂壁自动探头状态流转正确', () => {
+  const sm = new PetStateMachine({ random: () => 0.0 });
+
+  // 1. 拖拽拎起 -> 放下回 ACTIVE
+  sm.setDragged(true, 100);
+  assert.equal(sm.mode, 'DRAGGED');
+  assert.equal(sm.getExpression(), 'lifted');
+  sm.onKeyDown(0x41, 150);
+  assert.equal(sm.mode, 'DRAGGED'); // 拎起期间不被后台按键打断
+  sm.setDragged(false, 200);
+  assert.equal(sm.mode, 'ACTIVE');
+
+  // 2. 点击摸摸头与连点续期
+  assert.equal(sm.triggerPat(300), true);
+  assert.equal(sm.mode, 'PAT');
+  assert.equal(sm.patCombo, 1);
+  assert.equal(sm.getExpression(), 'blink');
+  sm.update(1.0, 1300);
+  assert.equal(sm.mode, 'PAT');
+  sm.triggerPat(1350);
+  assert.equal(sm.patCombo, 2);
+  sm.update(1.8, 3150);
+  assert.equal(sm.mode, 'ACTIVE');
+  assert.equal(sm.patCombo, 0);
+
+  // 3. 左右边缘挂壁 -> 自动探头 -> 缩回 -> 解除挂壁
+  sm.setDockSide('right', 4000);
+  assert.equal(sm.mode, 'WALL_HANG');
+  sm.onMouseMove(0.2, 0.3, 4100);
+  assert.equal(sm.mode, 'WALL_HANG'); // 挂壁不因桌外鼠标移动脱离
+  sm.update(6.2, 10300);
+  assert.equal(sm.mode, 'WALL_PEEK');
+  sm.update(3.5, 13800);
+  assert.equal(sm.mode, 'WALL_HANG');
+  sm.setDockSide(null, 14000);
+  assert.equal(sm.mode, 'ACTIVE');
+});

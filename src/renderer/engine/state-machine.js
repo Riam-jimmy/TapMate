@@ -4,7 +4,9 @@ export const IDLE_ACTION_DURATIONS = {
   YAWN: 3.2,
   STRETCH: 3.6,
   DAZE: 4.5,
-  STARTLED: 0.25
+  STARTLED: 0.25,
+  PAT: 1.65,
+  WALL_PEEK: 3.4
 };
 
 /**
@@ -48,6 +50,10 @@ export class PetStateMachine {
     this.blinkTimer = 0;
     this.nextBlinkAt = 3.2;
     this.doubleBlinkQueued = false;
+
+    this.dockSide = null;
+    this.patCombo = 0;
+    this.nextPeekDelay = 7.5;
   }
 
   onKeyDown(vkCode, nowMs) {
@@ -100,6 +106,10 @@ export class PetStateMachine {
     this.lastInputTime = nowMs;
     this.nextActionDelayMs = this.actionThresholdMs;
 
+    if (this.mode === 'DRAGGED' || this.mode === 'WALL_HANG' || this.mode === 'WALL_PEEK') {
+      return;
+    }
+
     if (this.mode === 'DOZE') {
       this.mode = 'STARTLED';
       this.modeElapsed = 0;
@@ -111,7 +121,69 @@ export class PetStateMachine {
       this.mode = 'ACTIVE';
       this.modeElapsed = 0;
       this.modeDuration = 0;
+      this.patCombo = 0;
     }
+  }
+
+  setDragged(isDragged, nowMs) {
+    if (isDragged) {
+      this.mode = 'DRAGGED';
+      this.modeElapsed = 0;
+      this.modeDuration = 0;
+      this.patCombo = 0;
+      return;
+    }
+    if (this.mode === 'DRAGGED') {
+      if (this.dockSide) {
+        this.mode = 'WALL_HANG';
+        this.modeElapsed = 0;
+        this.nextPeekDelay = 5.5 + this.random() * 5.5;
+      } else {
+        this.mode = 'ACTIVE';
+        this.modeElapsed = 0;
+        this.modeDuration = 0;
+        this.lastInputTime = nowMs;
+      }
+    }
+  }
+
+  triggerPat(nowMs) {
+    if (this.mode === 'DRAGGED') return false;
+    if (this.dockSide) {
+      return this.triggerWallPeek(nowMs);
+    }
+    this.lastInputTime = nowMs;
+    this.patCombo = this.mode === 'PAT' ? Math.min(5, this.patCombo + 1) : 1;
+    this.mode = 'PAT';
+    this.modeElapsed = 0;
+    this.modeDuration = IDLE_ACTION_DURATIONS.PAT;
+    return true;
+  }
+
+  setDockSide(side, nowMs) {
+    const normalized = side === 'left' || side === 'right' ? side : null;
+    this.dockSide = normalized;
+    if (normalized) {
+      if (this.mode !== 'DRAGGED') {
+        this.mode = 'WALL_HANG';
+        this.modeElapsed = 0;
+        this.modeDuration = 0;
+        this.nextPeekDelay = 6.0 + this.random() * 6.0;
+      }
+    } else if (this.mode === 'WALL_HANG' || this.mode === 'WALL_PEEK') {
+      this.mode = 'ACTIVE';
+      this.modeElapsed = 0;
+      this.modeDuration = 0;
+      this.lastInputTime = nowMs;
+    }
+  }
+
+  triggerWallPeek() {
+    if (!this.dockSide || this.mode === 'DRAGGED') return false;
+    this.mode = 'WALL_PEEK';
+    this.modeElapsed = 0;
+    this.modeDuration = IDLE_ACTION_DURATIONS.WALL_PEEK;
+    return true;
   }
 
   triggerIdleAction(actionName, nowMs) {
@@ -167,6 +239,38 @@ export class PetStateMachine {
     const idleMs = Math.max(0, nowMs - this.lastInputTime);
     this.modeElapsed += dtSec;
 
+    if (this.mode === 'DRAGGED') {
+      return;
+    }
+
+    if (this.mode === 'PAT') {
+      if (this.modeElapsed >= this.modeDuration) {
+        this.mode = 'ACTIVE';
+        this.modeElapsed = 0;
+        this.patCombo = 0;
+      }
+      return;
+    }
+
+    if (this.mode === 'WALL_HANG') {
+      if (this.modeElapsed >= this.nextPeekDelay) {
+        this.mode = 'WALL_PEEK';
+        this.modeElapsed = 0;
+        this.modeDuration = IDLE_ACTION_DURATIONS.WALL_PEEK;
+      }
+      return;
+    }
+
+    if (this.mode === 'WALL_PEEK') {
+      if (this.modeElapsed >= this.modeDuration) {
+        this.mode = 'WALL_HANG';
+        this.modeElapsed = 0;
+        this.modeDuration = 0;
+        this.nextPeekDelay = 6.0 + this.random() * 6.0;
+      }
+      return;
+    }
+
     if (this.mode === 'STARTLED') {
       if (this.modeElapsed >= this.modeDuration) {
         this.mode = 'ACTIVE';
@@ -213,6 +317,13 @@ export class PetStateMachine {
 
   getExpression() {
     switch (this.mode) {
+      case 'DRAGGED':
+        return 'lifted';
+      case 'PAT':
+        return 'blink';
+      case 'WALL_HANG':
+      case 'WALL_PEEK':
+        return this.isBlinking ? 'blink' : 'neutral';
       case 'YAWN':
         return 'yawn';
       case 'STRETCH':

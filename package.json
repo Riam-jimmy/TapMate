@@ -1,16 +1,60 @@
 {
-  "name": "pet-cat",
+  "name": "tapmate",
   "version": "1.0.0",
-  "description": "Bongo Cat 风格桌面键鼠映射宠物（鲸鱼娘 & 星光反重力小精灵女仆）",
+  "description": "TapMate - Bongo Cat 风格桌面键鼠映射宠物（鲸鱼娘 & 星光反重力小精灵女仆）",
   "main": "src/main/main.js",
   "scripts": {
     "build:hook": "powershell -ExecutionPolicy Bypass -File scripts/build-hook.ps1",
     "process:assets": "py scripts/process-assets.py",
     "start": "electron .",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "build:exe": "npm run build:hook && electron-builder --win"
   },
   "private": true,
+  "build": {
+    "appId": "com.tapmate.desktop",
+    "productName": "TapMate",
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "assets/characters/**/*",
+      "assets/tray-icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "native/input-hook.exe",
+        "to": "native/input-hook.exe"
+      },
+      {
+        "from": "assets/tray-icon.png",
+        "to": "assets/tray-icon.png"
+      }
+    ],
+    "win": {
+      "icon": "assets/app-icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "TapMate-${version}-portable.exe"
+    }
+  },
   "devDependencies": {
-    "electron": "^45.6.0"
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
   }
 }

@@ -50,10 +50,10 @@ export function mapVkToZone(vkCode) {
   return fallback[Math.abs(Number(vkCode) || 0) % 3];
 }
 
-// 桌面小键盘逻辑坐标系上的左手打击点（420x380 逻辑画布内，紧贴角色双肩前方）
+// 桌面右侧 180° 翻转小键盘上的左手打击点（420x380 逻辑画布，空格在最上排、左右区镜像对齐）
 export const KEY_ZONE_TARGETS = {
-  left: { x: 104, y: 286 },
-  mid: { x: 134, y: 289 },
-  right: { x: 162, y: 292 },
-  space: { x: 134, y: 304 }
+  left: { x: 306, y: 292 },
+  mid: { x: 278, y: 296 },
+  right: { x: 248, y: 294 },
+  space: { x: 278, y: 279 }
 };
