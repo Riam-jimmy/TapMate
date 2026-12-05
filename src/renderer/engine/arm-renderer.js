@@ -1,10 +1,12 @@
 import { clamp, lerp } from './spring.js';
+import { hasFullArmSprites } from '../config/characters.js';
+import { MOUSEPAD_CENTER } from './desk-renderer.js';
 
 /**
- * 方案 B+C 一体化跨桌沿前景手臂与手部渲染器：
- * - 不再沿桌面后边线做水平裁切：双臂直接从角色肩部泡芙袖起笔，顺畅跨过柔化后的桌沿压在桌面之上
- * - 在手臂与手腕压桌区域绘制柔和半透明接触阴影（AO），与渐变桌面自然融合为同一张插画
- * - 敲键盘左手未按键时收回到右侧桌肩休息，按键时伸出拍击 180° 翻转键盘
+ * 前景手臂与手部渲染器：
+ * - 当角色具备 v2.1 完整双节整臂贴图 (`anchors.fullArms` + `armMouseIdle`/`armTypeHover`/`armTypeTap`) 时，
+ *   采用简化三层对称整臂渲染：桌面 AO 接触阴影 + 肩轴对齐整臂立绘（带鼠标收敛跟随/点击帧与切键压扁回弹）
+ * - 否则回退至兼容模式（星光娘 / 自定义角色沿用跨桌沿前景袖桥 `drawBridgedArm`）
  */
 export function renderArms(ctx, {
   character,
@@ -14,8 +16,12 @@ export function renderArms(ctx, {
   keyStrikePulse,
   mousePos,
   mouseButtons,
+  activeKeyZone = 'mid',
+  isKeyDown = false,
+  wheelImpulse = 0,
   hideWorkingArms = false,
-  wavePhase = null
+  wavePhase = null,
+  time = 0
 }) {
   const { theme, anchors } = character;
   const spriteAnchors = anchors.handSprites;
@@ -28,6 +34,24 @@ export function renderArms(ctx, {
   }
 
   if (hideWorkingArms) {
+    return;
+  }
+
+  if (hasFullArmSprites(character, sprites)) {
+    renderFullArms(ctx, {
+      character,
+      sprites,
+      leftHandPos,
+      leftExtendedAmount,
+      keyStrikePulse,
+      mousePos,
+      mouseButtons,
+      activeKeyZone,
+      isKeyDown,
+      wheelImpulse,
+      uiRatio,
+      time
+    });
     return;
   }
 
@@ -226,22 +250,178 @@ function drawBridgedArm(ctx, img, cfg, {
   ctx.restore();
 }
 
+function renderFullArms(ctx, {
+  character,
+  sprites,
+  leftHandPos,
+  leftExtendedAmount,
+  keyStrikePulse,
+  mousePos,
+  mouseButtons,
+  isKeyDown,
+  wheelImpulse,
+  uiRatio,
+  time
+}) {
+  const { theme, anchors } = character;
+  const fullArms = anchors.fullArms;
+
+  // 1. 屏幕左侧 — 宠物右手（完整两节袖握鼠标）：肩轴紧贴，桌面内收跟随与左右键点击反馈
+  const mouseCfg = fullArms.mouse;
+  if (mouseCfg && sprites.armMouseIdle) {
+    const mdx = clamp((mousePos?.x ?? MOUSEPAD_CENTER.x) - MOUSEPAD_CENTER.x, -12, 12);
+    const mdy = clamp((mousePos?.y ?? MOUSEPAD_CENTER.y) - MOUSEPAD_CENTER.y, -6, 6);
+    const isLeft = Boolean(mouseButtons?.l);
+    const isRight = Boolean(mouseButtons?.r);
+    const isPressed = isLeft || isRight;
+    const mouseImg = isPressed && sprites.armMouseClick ? sprites.armMouseClick : sprites.armMouseIdle;
+
+    const shadow = mouseCfg.shadow;
+    drawArmContactShadow(
+      ctx,
+      shadow.cx + mdx * 0.75,
+      shadow.cy + mdy * 0.65,
+      shadow.rx,
+      shadow.ry,
+      shadow.deg
+    );
+
+    const ripple = mouseCfg.rippleCenter;
+    if (isPressed && ripple) {
+      const rx = ripple.x + mdx * 0.75;
+      const ry = ripple.y + mdy * 0.65;
+      if (isLeft) {
+        ctx.save();
+        ctx.strokeStyle = theme?.mouseAccent || '#38BDF8';
+        ctx.globalAlpha = 0.80;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry, 8.5, 6.0, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (isRight) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(244, 114, 182, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(rx - 4.0, ry, 5.5, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#F472B6';
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.ellipse(rx - 2.0, ry, 8.5, 6.0, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    const baseScale = mouseCfg.scale * uiRatio;
+    drawSpriteTransform(ctx, mouseImg, {
+      destX: mouseCfg.destX + mdx * 0.28,
+      destY: mouseCfg.destY + mdy * 0.25 + (isPressed ? 1.0 : 0) + wheelImpulse * 0.5,
+      scaleX: baseScale * (isPressed ? 1.015 : 1),
+      scaleY: baseScale * (1 + mdy * 0.008) * (isPressed ? 0.978 : 1),
+      pivotX: mouseCfg.pivotX,
+      pivotY: mouseCfg.pivotY,
+      angleDeg: (isPressed ? mouseCfg.clickRotDeg : mouseCfg.baseRotDeg) - mdx * 0.72
+    });
+  }
+
+  // 2. 屏幕右侧 — 宠物左手（待机往左搭桌 ↔ 按键切换完整拍键整臂带压扁回弹）
+  const ext = clamp(leftExtendedAmount, 0, 1);
+  const isTypingActive = Boolean(isKeyDown) || ext > 0.15;
+
+  if (!isTypingActive && fullArms.typeHover && sprites.armTypeHover) {
+    const hoverCfg = fullArms.typeHover;
+    const idleSway = Math.sin(time * 2.2) * 0.7;
+    const shadow = hoverCfg.shadow;
+    drawArmContactShadow(ctx, shadow.cx, shadow.cy, shadow.rx, shadow.ry, shadow.deg);
+
+    const baseScale = hoverCfg.scale * uiRatio;
+    drawSpriteTransform(ctx, sprites.armTypeHover, {
+      destX: hoverCfg.destX,
+      destY: hoverCfg.destY,
+      scaleX: baseScale,
+      scaleY: baseScale,
+      pivotX: hoverCfg.pivotX,
+      pivotY: hoverCfg.pivotY,
+      angleDeg: hoverCfg.baseRotDeg + idleSway
+    });
+  } else if (isTypingActive && fullArms.typeTap && sprites.armTypeTap) {
+    const tapCfg = fullArms.typeTap;
+    const zoneDx = clamp(((leftHandPos?.x ?? 268) - 268) / 24, -1, 1);
+    const zoneDy = clamp(((leftHandPos?.y ?? 282) - 282) / 12, -1, 1);
+    const pulse = clamp(keyStrikePulse || 0, 0, 1);
+    const squash = pulse * 0.065;
+    const liftY = -(1 - ext) * 2.8;
+
+    const shadow = tapCfg.shadow;
+    drawArmContactShadow(
+      ctx,
+      shadow.cx + zoneDx * 7,
+      shadow.cy + zoneDy * 2,
+      shadow.rx,
+      shadow.ry,
+      shadow.deg
+    );
+
+    const baseScale = tapCfg.scale * uiRatio;
+    drawSpriteTransform(ctx, sprites.armTypeTap, {
+      destX: tapCfg.destX + zoneDx * 2.8,
+      destY: tapCfg.destY + zoneDy * 1.6 + liftY + pulse * 2.2,
+      scaleX: baseScale * (1 + squash * 0.45),
+      scaleY: baseScale * (1 - squash * 0.72),
+      pivotX: tapCfg.pivotX,
+      pivotY: tapCfg.pivotY,
+      angleDeg: tapCfg.baseRotDeg - zoneDx * 7.5 + pulse * 2.0
+    });
+  }
+}
+
+function drawArmContactShadow(ctx, cx, cy, rx, ry, deg, alpha = 1) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.scale(rx, ry);
+  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  grad.addColorStop(0, `rgba(24, 38, 74, ${0.20 * alpha})`);
+  grad.addColorStop(1, 'rgba(24, 38, 74, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSpriteTransform(ctx, img, { destX, destY, scaleX, scaleY, pivotX, pivotY, angleDeg }) {
+  ctx.save();
+  ctx.translate(destX, destY);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+  ctx.scale(scaleX, scaleY);
+  ctx.drawImage(img, -pivotX, -pivotY);
+  ctx.restore();
+}
+
 function drawWavingHand(ctx, character, sprites, typeCfg, wavePhase, uiRatio = 1) {
-  if (!sprites?.handType) {
+  const waveImg = sprites?.handType || sprites?.armTypeTap;
+  if (!waveImg) {
     return;
   }
   const { anchors } = character;
   const start = anchors.stretchRightShoulder || anchors.rightShoulder;
   const swing = Math.sin(wavePhase * Math.PI * 6);
-  const s = (typeCfg?.scale || 0.2) * uiRatio * 0.92;
-  const pivotX = typeCfg?.pivotX ?? 71;
-  const pivotY = typeCfg?.pivotY ?? 40;
+  const useFullTap = !sprites?.handType && Boolean(anchors.fullArms?.typeTap);
+  const tapCfg = useFullTap ? anchors.fullArms.typeTap : typeCfg;
+  const s = (tapCfg?.scale || 0.2) * uiRatio * 0.92;
+  const pivotX = tapCfg?.pivotX ?? 71;
+  const pivotY = tapCfg?.pivotY ?? 40;
 
   ctx.save();
   ctx.translate(start.x + 12, start.y + 4);
   ctx.rotate(-1.45 + swing * 0.24);
   ctx.scale(s, s);
-  ctx.drawImage(sprites.handType, -pivotX, -pivotY);
+  ctx.drawImage(waveImg, -pivotX, -pivotY);
   ctx.restore();
 }
 

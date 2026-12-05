@@ -1,4 +1,4 @@
-import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, registerCustomCharacters } from '../config/characters.js';
+import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, hasFullArmSprites, registerCustomCharacters } from '../config/characters.js';
 import { KEY_ZONE_TARGETS } from '../config/keymap.js';
 import { Spring, clamp, easeOutCubic, lerp } from './spring.js';
 import { ParticleSystem } from './particles.js';
@@ -116,7 +116,7 @@ export class PetCanvasEngine {
           x: pad.x,
           y: pad.y - 6,
           size: 4,
-          color: char.theme.mouseAccent,
+          color: evt.b === 'r' ? '#F472B6' : char.theme.mouseAccent,
           life: 0.28
         });
         break;
@@ -669,12 +669,25 @@ export class PetCanvasEngine {
       }
     }
 
-    // 2. 前景斜透视桌面 + 键盘 + 鼠标垫 + 鼠标
+    // 2. 前景斜透视桌面 + 键盘 + 鼠标垫 + （兼容模式下独立鼠标）
     const mousePos = {
       x: this.mouseX.value,
       y: this.mouseY.value,
       tilt: this.mouseTilt.value
     };
+    let hideMouse = false;
+    if (!hoState) {
+      hideMouse = hasFullArmSprites(baseChar, this.images[this.characterId]);
+    } else if (hoState.phase === 'farewell' && hoState.outgoing) {
+      const outChar = getCharacter(hoState.outgoing.id);
+      hideMouse = hasFullArmSprites(outChar, this.images[outChar.id]);
+    } else if (hoState.phase === 'settle' && hoState.incoming) {
+      const inChar = getCharacter(hoState.incoming.id);
+      hideMouse = hasFullArmSprites(inChar, this.images[inChar.id]);
+    } else {
+      hideMouse = hasFullArmSprites(baseChar, this.images[baseChar.id])
+        || Boolean(nextChar && hasFullArmSprites(nextChar, this.images[nextChar.id]));
+    }
 
     renderDeskAndPeripherals(ctx, {
       themeA: baseChar.theme,
@@ -685,10 +698,11 @@ export class PetCanvasEngine {
       isKeyDown: this.stateMachine.pressedKeys.size > 0,
       mousePos,
       mouseButtons: this.stateMachine.mouseButtons,
-      wheelImpulse: this.stateMachine.wheelImpulse
+      wheelImpulse: this.stateMachine.wheelImpulse,
+      hideMouse
     });
 
-    // 3. 方案 B+C 一体跨桌沿前景手臂渲染（伸懒腰或投喂/举牌独占双手时不叠加）
+    // 3. 方案 B+C / v2.1 前景手臂渲染（伸懒腰或投喂/举牌独占双手时不叠加）
     if (hoState) {
       if (hoState.phase === 'farewell' && hoState.outgoing) {
         renderArms(ctx, {
@@ -727,6 +741,9 @@ export class PetCanvasEngine {
         keyStrikePulse: this.stateMachine.keyStrikePulse,
         mousePos,
         mouseButtons: this.stateMachine.mouseButtons,
+        activeKeyZone: this.stateMachine.activeKeyZone,
+        isKeyDown: this.stateMachine.pressedKeys.size > 0,
+        wheelImpulse: this.stateMachine.wheelImpulse,
         hideWorkingArms: stretchProgress > 0.01,
         wavePhase: null,
         time: this.time

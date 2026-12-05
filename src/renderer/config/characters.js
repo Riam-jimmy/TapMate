@@ -56,6 +56,10 @@ export const CHARACTERS = {
       wallPeek: '../../assets/characters/whale/wall_peek.png',
       handType: '../../assets/characters/whale/hand_type.png',
       handMouse: '../../assets/characters/whale/hand_mouse.png',
+      armMouseIdle: '../../assets/characters/whale/arm_mouse_idle.png',
+      armMouseClick: '../../assets/characters/whale/arm_mouse_click.png',
+      armTypeHover: '../../assets/characters/whale/arm_type_hover.png',
+      armTypeTap: '../../assets/characters/whale/arm_type_tap.png',
       accessory: '../../assets/characters/whale/tail.png'
     },
     accessoryType: 'tail',
@@ -90,7 +94,38 @@ export const CHARACTERS = {
     },
     anchors: {
       ...SHARED_BODY_ANCHORS,
-      accessory: { x: 112, y: 224, width: 112, height: 112, pivotX: 0.78, pivotY: 0.72 }
+      accessory: { x: 112, y: 224, width: 112, height: 112, pivotX: 0.78, pivotY: 0.72 },
+      fullArms: {
+        mouse: {
+          pivotX: 308,
+          pivotY: 92,
+          destX: 171,
+          destY: 238,
+          scale: 0.138,
+          baseRotDeg: 2,
+          clickRotDeg: 3,
+          shadow: { cx: 151, cy: 281, rx: 14, ry: 6, deg: 12 },
+          rippleCenter: { x: 151.5, y: 282 }
+        },
+        typeHover: {
+          pivotX: 345,
+          pivotY: 118,
+          destX: 246,
+          destY: 239,
+          scale: 0.135,
+          baseRotDeg: 4,
+          shadow: { cx: 222, cy: 270, rx: 12, ry: 5, deg: 12 }
+        },
+        typeTap: {
+          pivotX: 204,
+          pivotY: 92,
+          destX: 247,
+          destY: 238,
+          scale: 0.138,
+          baseRotDeg: -6,
+          shadow: { cx: 261, cy: 274, rx: 14, ry: 6, deg: -12 }
+        }
+      }
     }
   },
   starlight: {
@@ -187,4 +222,13 @@ export function getCharacterList() {
 
 export function getCharacter(id) {
   return CHARACTERS[id] || CUSTOM_CHARACTERS[id] || CHARACTERS.whale;
+}
+
+export function hasFullArmSprites(character, sprites) {
+  return Boolean(
+    character?.anchors?.fullArms &&
+    sprites?.armMouseIdle &&
+    sprites?.armTypeHover &&
+    sprites?.armTypeTap
+  );
 }

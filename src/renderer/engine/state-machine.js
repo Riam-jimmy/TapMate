@@ -29,7 +29,7 @@ export const DEFAULT_FEATURES = {
 export class PetStateMachine {
   constructor({
     random = () => Math.random(),
-    leftHandRetractDelayMs = 140,
+    leftHandRetractDelayMs = 150,
     calmThresholdMs = 3000,
     actionThresholdMs = 10000,
     dozeThresholdMs = 45000,
@@ -360,7 +360,7 @@ export class PetStateMachine {
   }
 
   update(dtSec, nowMs, date = null) {
-    this.keyStrikePulse = Math.max(0, this.keyStrikePulse - dtSec * 7.5);
+    this.keyStrikePulse = Math.max(0, this.keyStrikePulse - dtSec * 11.0);
     this.clickPulse = Math.max(0, this.clickPulse - dtSec * 6.5);
     this.wheelImpulse *= Math.max(0, 1 - dtSec * 8);
 

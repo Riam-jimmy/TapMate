@@ -21,24 +21,30 @@ function mixTheme(themeA, themeB, t) {
   };
 }
 
+export const MOUSEPAD_CENTER = { x: 151, y: 280 };
+
 /**
- * 计算归一化鼠标坐标 (nx, ny) 映射到左侧透视鼠标垫上的中心坐标
+ * 计算归一化鼠标坐标 (nx, ny) 映射到左侧 +12° 鼠标垫上的收敛偏移与中心坐标
  */
 export function mapMouseToPad(nx, ny) {
-  const cx = 148;
-  const cy = 293;
-  // 左侧鼠标垫区域斜向透视：X 轴跨度 ±20px，Y 轴跨度 ±10px
-  const ox = (nx - 0.5) * 40 - (ny - 0.5) * 4;
-  const oy = (ny - 0.5) * 20 - (nx - 0.5) * 3;
+  const cx = MOUSEPAD_CENTER.x;
+  const cy = MOUSEPAD_CENTER.y;
+  const clampedX = Math.max(0, Math.min(1, nx));
+  const clampedY = Math.max(0, Math.min(1, ny));
+  // 收敛鼠标跟随范围：水平 ±12px、垂直 ±6px，保持肩部始终自然贴合
+  const ox = (clampedX - 0.5) * 24;
+  const oy = (clampedY - 0.5) * 12;
   return {
     x: cx + ox,
     y: cy + oy,
-    tilt: (nx - 0.5) * 0.14
+    dx: ox,
+    dy: oy,
+    tilt: (clampedX - 0.5) * 0.14
   };
 }
 
 /**
- * 绘制对称斜透视软萌桌面、左侧 180° 翻转迷你鼠标与鼠标垫、右侧 180° 翻转发光机械小键盘
+ * 绘制对称斜透视软萌桌面、左侧 +12° 鼠标垫（可选绘制旧版独立鼠标）、右侧 -12° 180° 翻转机械小键盘
  */
 export function renderDeskAndPeripherals(ctx, {
   themeA,
@@ -47,9 +53,10 @@ export function renderDeskAndPeripherals(ctx, {
   activeKeyZone = 'mid',
   keyStrikePulse = 0,
   isKeyDown = false,
-  mousePos = { x: 148, y: 293, tilt: 0 },
+  mousePos = { x: MOUSEPAD_CENTER.x, y: MOUSEPAD_CENTER.y, tilt: 0 },
   mouseButtons = { l: false, r: false, m: false },
-  wheelImpulse = 0
+  wheelImpulse = 0,
+  hideMouse = false
 }) {
   const t = mixTheme(themeA, themeB, themeBlend);
 
@@ -57,72 +64,66 @@ export function renderDeskAndPeripherals(ctx, {
 
   // 1. 桌面柔和投影
   ctx.beginPath();
-  ctx.moveTo(48, 282);
-  ctx.quadraticCurveTo(210, 248, 372, 282);
-  ctx.lineTo(368, 340);
-  ctx.quadraticCurveTo(210, 324, 52, 340);
+  ctx.moveTo(54, 278);
+  ctx.bezierCurveTo(155, 256, 265, 256, 366, 278);
+  ctx.lineTo(362, 336);
+  ctx.bezierCurveTo(260, 320, 160, 320, 58, 336);
   ctx.closePath();
-  ctx.fillStyle = 'rgba(20, 28, 56, 0.14)';
+  ctx.fillStyle = 'rgba(20, 30, 62, 0.12)';
   ctx.fill();
 
   // 2. 桌面厚度侧边
   ctx.beginPath();
-  ctx.moveTo(50, 278);
-  ctx.quadraticCurveTo(210, 244, 370, 278);
-  ctx.lineTo(366, 332);
-  ctx.quadraticCurveTo(210, 316, 54, 332);
+  ctx.moveTo(56, 272);
+  ctx.bezierCurveTo(155, 250, 265, 250, 364, 272);
+  ctx.lineTo(361, 328);
+  ctx.bezierCurveTo(260, 312, 160, 312, 59, 328);
   ctx.closePath();
   ctx.fillStyle = t.deskEdge;
   ctx.fill();
-  ctx.lineWidth = 2.4;
+  ctx.lineWidth = 2.0;
   ctx.strokeStyle = t.deskOutline;
   ctx.stroke();
 
-  // 3. 桌面顶面（渐变高亮 + 柔化后边线，与跨桌沿前景手臂自然融合不切割）
-  const topGrad = ctx.createLinearGradient(210, 242, 210, 318);
-  topGrad.addColorStop(0, lerpColor(t.deskTop, '#FFFFFF', 0.55));
+  // 3. 桌面顶面（渐变高亮 + 柔化后边线，与跨桌沿前景整臂自然融合不切割）
+  const topGrad = ctx.createLinearGradient(210, 248, 210, 318);
+  topGrad.addColorStop(0, lerpColor(t.deskTop, '#FFFFFF', 0.45));
   topGrad.addColorStop(1, t.deskTop);
 
   ctx.beginPath();
-  ctx.moveTo(52, 276);
-  ctx.quadraticCurveTo(210, 242, 368, 276);
-  ctx.lineTo(364, 318);
-  ctx.quadraticCurveTo(210, 302, 56, 318);
+  ctx.moveTo(58, 270);
+  ctx.bezierCurveTo(155, 248, 265, 248, 362, 270);
+  ctx.lineTo(357, 316);
+  ctx.bezierCurveTo(260, 300, 160, 300, 63, 316);
   ctx.closePath();
   ctx.fillStyle = topGrad;
   ctx.fill();
 
   // 后边线仅保留低对比 1.5px 柔边，消除硬线条切手臂的割裂感
   ctx.beginPath();
-  ctx.moveTo(52, 276);
-  ctx.quadraticCurveTo(210, 242, 368, 276);
+  ctx.moveTo(58, 270);
+  ctx.bezierCurveTo(155, 248, 265, 248, 362, 270);
   ctx.lineWidth = 1.5;
-  ctx.strokeStyle = lerpColor(t.deskOutline, t.deskTop, 0.38);
+  ctx.strokeStyle = lerpColor(t.deskOutline, t.deskTop, 0.42);
   ctx.stroke();
 
   // 前/侧边保持清晰桌沿轮廓
   ctx.beginPath();
-  ctx.moveTo(368, 276);
-  ctx.lineTo(364, 318);
-  ctx.quadraticCurveTo(210, 302, 56, 318);
-  ctx.lineTo(52, 276);
-  ctx.lineWidth = 2.0;
+  ctx.moveTo(362, 270);
+  ctx.lineTo(357, 316);
+  ctx.bezierCurveTo(260, 300, 160, 300, 63, 316);
+  ctx.lineTo(58, 270);
+  ctx.lineWidth = 1.8;
   ctx.strokeStyle = t.deskOutline;
   ctx.stroke();
 
-  // 桌面柔和前高光边线
-  ctx.beginPath();
-  ctx.moveTo(60, 278);
-  ctx.quadraticCurveTo(210, 246, 360, 278);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  // 4. 左侧透视鼠标垫与 180° 翻转朝外迷你鼠标
+  // 4. 左侧 +12° 内八字鼠标垫（v2.1 整臂自带鼠标时跳过独立鼠标绘制）
   drawMousepad(ctx, t);
-  drawMouse(ctx, t, { mousePos, mouseButtons, wheelImpulse });
+  if (!hideMouse) {
+    drawMouse(ctx, t, { mousePos, mouseButtons, wheelImpulse });
+  }
 
-  // 5. 右侧 180° 翻转 Q 版小机械键盘（空格键在最上方贴近宠物）
+  // 5. 右侧 -12° 180° 翻转紧凑机械小键盘（空格键在最上方贴近宠物）
   drawKeyboard(ctx, t, { activeKeyZone, keyStrikePulse, isKeyDown });
 
   ctx.restore();
@@ -130,24 +131,24 @@ export function renderDeskAndPeripherals(ctx, {
 
 function drawKeyboard(ctx, t, { activeKeyZone, keyStrikePulse, isKeyDown }) {
   ctx.save();
-  ctx.translate(278, 292);
-  ctx.rotate(-0.06);
+  ctx.translate(268, 280);
+  ctx.rotate((-12 * Math.PI) / 180);
 
   // 底座阴影
-  roundRectPath(ctx, -52, -20, 106, 44, 10);
-  ctx.fillStyle = 'rgba(20, 26, 48, 0.22)';
+  roundRectPath(ctx, -44, -18, 90, 39, 8);
+  ctx.fillStyle = 'rgba(20, 28, 56, 0.18)';
   ctx.fill();
 
-  // 键盘外壳 (106 x 44)
-  roundRectPath(ctx, -53, -22, 106, 44, 10);
+  // 键盘外壳 (90 x 39)
+  roundRectPath(ctx, -45, -20, 90, 39, 8);
   ctx.fillStyle = t.keyboardBody;
   ctx.fill();
-  ctx.lineWidth = 2.1;
+  ctx.lineWidth = 1.9;
   ctx.strokeStyle = t.deskOutline;
   ctx.stroke();
 
   // 内框装饰边
-  roundRectPath(ctx, -49, -18, 98, 36, 7);
+  roundRectPath(ctx, -41.5, -16.5, 83, 32, 6);
   ctx.strokeStyle = t.keyboardTrim;
   ctx.lineWidth = 1.1;
   ctx.stroke();
@@ -156,26 +157,26 @@ function drawKeyboard(ctx, t, { activeKeyZone, keyStrikePulse, isKeyDown }) {
 
   // 180° 翻转排布：第 1 排（最上方靠近身体）为空格+两侧功能键，第 2/3 排朝外为字母与数字键
   const row0HitRight = pressIntensity > 0.05 && activeKeyZone === 'right';
-  drawKeycap(ctx, -45, -14.5 + (row0HitRight ? pressIntensity * 2.1 : 0), 17.5, 8.5, t, row0HitRight ? pressIntensity : 0);
+  drawKeycap(ctx, -38, -13.5 + (row0HitRight ? pressIntensity * 1.8 : 0), 15, 7, t, row0HitRight ? pressIntensity : 0);
 
   const row0HitSpace = pressIntensity > 0.05 && activeKeyZone === 'space';
-  drawKeycap(ctx, -24.5, -14.5 + (row0HitSpace ? pressIntensity * 2.3 : 0), 49, 8.5, t, row0HitSpace ? pressIntensity : 0);
+  drawKeycap(ctx, -20.5, -13.5 + (row0HitSpace ? pressIntensity * 1.9 : 0), 41, 7, t, row0HitSpace ? pressIntensity : 0);
 
   const row0HitLeft = pressIntensity > 0.05 && activeKeyZone === 'left';
-  drawKeycap(ctx, 27.5, -14.5 + (row0HitLeft ? pressIntensity * 2.1 : 0), 17.5, 8.5, t, row0HitLeft ? pressIntensity : 0);
+  drawKeycap(ctx, 23, -13.5 + (row0HitLeft ? pressIntensity * 1.8 : 0), 15, 7, t, row0HitLeft ? pressIntensity : 0);
 
   const outerRows = [
-    { y: -3.5, h: 7.5, zones: ['right', 'right', 'mid', 'mid', 'left', 'left'] },
-    { y: 6.5, h: 7.5, zones: ['right', 'right', 'mid', 'mid', 'left', 'left'] }
+    { y: -4.5, h: 6.8, zones: ['right', 'right', 'mid', 'mid', 'left', 'left'] },
+    { y: 4.2, h: 6.8, zones: ['right', 'right', 'mid', 'mid', 'left', 'left'] }
   ];
 
   outerRows.forEach((row) => {
     for (let i = 0; i < 6; i++) {
       const zone = row.zones[i];
       const isHit = pressIntensity > 0.05 && zone === activeKeyZone;
-      const kx = -45 + i * 15.2;
-      const ky = row.y + (isHit ? pressIntensity * 2.1 : 0);
-      drawKeycap(ctx, kx, ky, 12.8, row.h, t, isHit ? pressIntensity : 0);
+      const kx = -38 + i * 13;
+      const ky = row.y + (isHit ? pressIntensity * 1.8 : 0);
+      drawKeycap(ctx, kx, ky, 11, row.h, t, isHit ? pressIntensity : 0);
     }
   });
 
@@ -215,21 +216,17 @@ function drawKeycap(ctx, x, y, w, h, t, active) {
 
 function drawMousepad(ctx, t) {
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(100, 281);
-  ctx.lineTo(192, 269);
-  ctx.quadraticCurveTo(199, 269, 200, 276);
-  ctx.lineTo(205, 299);
-  ctx.quadraticCurveTo(205, 306, 196, 308);
-  ctx.lineTo(106, 317);
-  ctx.quadraticCurveTo(96, 317, 94, 309);
-  ctx.lineTo(93, 288);
-  ctx.quadraticCurveTo(93, 282, 100, 281);
-  ctx.closePath();
+  ctx.translate(MOUSEPAD_CENTER.x, MOUSEPAD_CENTER.y);
+  ctx.rotate((12 * Math.PI) / 180);
 
-  ctx.fillStyle = t.mousepad;
+  roundRectPath(ctx, -36, -20, 72, 40, 9);
+  const padGrad = ctx.createLinearGradient(0, -20, 0, 20);
+  padGrad.addColorStop(0, lerpColor(t.mousepad, '#FFFFFF', 0.25));
+  padGrad.addColorStop(1, t.mousepad);
+  ctx.fillStyle = padGrad;
   ctx.fill();
-  ctx.lineWidth = 1.9;
+
+  ctx.lineWidth = 1.8;
   ctx.strokeStyle = t.mousepadBorder;
   ctx.stroke();
   ctx.restore();
