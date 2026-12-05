@@ -1,4 +1,4 @@
-import { CHARACTERS, getCharacter } from '../config/characters.js';
+import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, registerCustomCharacters } from '../config/characters.js';
 import { KEY_ZONE_TARGETS } from '../config/keymap.js';
 import { Spring, clamp, easeOutCubic, lerp } from './spring.js';
 import { ParticleSystem } from './particles.js';
@@ -39,39 +39,60 @@ export class PetCanvasEngine {
     this.idleTilt = new Spring(0, { stiffness: 140, damping: 16 });
     this.dragSwing = new Spring(0, { stiffness: 180, damping: 14 });
     this.patBounce = new Spring(0, { stiffness: 420, damping: 16 });
+    this.pokeBounce = new Spring(0, { stiffness: 420, damping: 14 });
     this.wallPeek = new Spring(0, { stiffness: 220, damping: 22 });
+    this.lookTilt = new Spring(0, { stiffness: 110, damping: 18 });
 
     this.time = 0;
     this.idleParticleTimer = 0;
     this.handoverTrailTimer = 0;
     this.dragParticleTimer = 0;
+    this.hyperParticleTimer = 0;
+    this.feedParticleTimer = 0;
     this.bubbleMessage = null;
     this.bubbleTimer = 0;
     this.prevMode = 'ACTIVE';
+    this.forceNightCap = false;
+    this.visitorId = null;
   }
 
-  async loadAssets() {
-    const loadImg = (src) => new Promise((resolve, reject) => {
+  async loadAssets(customCharacters = null) {
+    if (Array.isArray(customCharacters)) {
+      registerCustomCharacters(customCharacters);
+    }
+    const loadImg = (src) => new Promise((resolve) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error(`加载图片失败: ${src}`));
+      img.onerror = () => resolve(null);
       img.src = src;
     });
 
+    const allChars = getAllCharacters();
     const tasks = [];
-    for (const [charId, cfg] of Object.entries(CHARACTERS)) {
-      this.images[charId] = {};
-      for (const [key, path] of Object.entries(cfg.assets)) {
+    for (const [charId, cfg] of Object.entries(allChars)) {
+      this.images[charId] = this.images[charId] || {};
+      for (const [key, srcPath] of Object.entries(cfg.assets || {})) {
+        if (!srcPath) continue;
         tasks.push(
-          loadImg(path).then((img) => {
-            this.images[charId][key] = img;
+          loadImg(srcPath).then((img) => {
+            if (img) this.images[charId][key] = img;
           })
         );
       }
     }
 
     await Promise.all(tasks);
+    if (!(this.characterId in getAllCharacters())) {
+      this.characterId = 'whale';
+    }
     this.loaded = true;
+  }
+
+  setFeatures(features) {
+    this.stateMachine.setFeatures(features);
+    if (features && typeof features.forceNightCap === 'boolean') {
+      this.forceNightCap = features.forceNightCap;
+    }
   }
 
   handleInput(evt, nowMs) {
@@ -110,12 +131,16 @@ export class PetCanvasEngine {
   }
 
   startHandover(targetId) {
-    const nextId = targetId && targetId in CHARACTERS
-      ? targetId
-      : (this.characterId === 'whale' ? 'starlight' : 'whale');
+    const allChars = getAllCharacters();
+    let nextId = targetId && targetId in allChars ? targetId : null;
+    if (!nextId) {
+      const list = getCharacterList();
+      const idx = list.findIndex((c) => c.id === this.characterId);
+      nextId = list[(idx + 1) % list.length]?.id || 'whale';
+    }
 
     if (this.handover.start(this.characterId, nextId)) {
-      if (this.stateMachine.mode === 'PAT' || this.stateMachine.mode === 'DRAGGED') {
+      if (this.stateMachine.mode === 'PAT' || this.stateMachine.mode === 'DRAGGED' || this.stateMachine.mode === 'POKE') {
         this.stateMachine.mode = 'ACTIVE';
       }
       const outgoingChar = getCharacter(this.characterId);
@@ -209,12 +234,77 @@ export class PetCanvasEngine {
     }
   }
 
+  triggerPoke(nowMs = performance.now()) {
+    if (this.stateMachine.triggerPoke(nowMs)) {
+      this.pokeBounce.velocity += 210;
+      const char = getCharacter(this.characterId);
+      this.particles.burstTheme(210, 185, char.theme.particleType, char.theme.particleColors, 5);
+      this.bubbleMessage = char.id === 'whale' ? '呀！不要乱戳脸蛋啦~' : '呜…脸颊会鼓起来的！';
+      this.bubbleTimer = 1.35;
+    }
+  }
+
+  triggerFeed(nowMs = performance.now()) {
+    if (this.stateMachine.triggerFeed(nowMs)) {
+      const char = getCharacter(this.characterId);
+      this.bubbleMessage = char.id === 'whale' ? '啊呜~ 小鱼干最棒了！' : '星星糖甜滋滋的 ✨';
+      this.bubbleTimer = 1.6;
+    }
+  }
+
+  triggerReminder(nowMs = performance.now()) {
+    this.stateMachine.triggerReminder(nowMs);
+  }
+
+  dismissReminder(nowMs = performance.now()) {
+    this.stateMachine.dismissReminder(nowMs);
+  }
+
+  triggerVisitor(nowMs = performance.now()) {
+    if (this.stateMachine.triggerVisitor(nowMs)) {
+      const list = getCharacterList().filter((c) => c.id !== this.characterId);
+      this.visitorId = (list[0] && list[0].id) || (this.characterId === 'whale' ? 'starlight' : 'whale');
+      const vChar = getCharacter(this.visitorId);
+      this.bubbleMessage = `${vChar.name}来串门啦！`;
+      this.bubbleTimer = 1.8;
+    }
+  }
+
   update(dtSec, nowMs) {
     const dt = Math.min(dtSec, 0.05);
     this.time += dt;
     this.stateMachine.update(dt, nowMs);
 
     const char = getCharacter(this.characterId);
+    const events = this.stateMachine.consumeEvents();
+
+    if (events.justCooledDown) {
+      this.particles.emit({ type: 'sweat', x: 248, y: 120, vx: 18, vy: -18, size: 6, life: 0.7, gravity: 35 });
+      this.bubbleMessage = '呼——打字好畅快！🔥';
+      this.bubbleTimer = 1.4;
+    }
+    if (events.backspaceGrumble) {
+      this.particles.emit({ type: 'sweat', x: 248, y: 122, vx: 15, vy: -16, size: 6, life: 0.65, gravity: 35 });
+      this.bubbleMessage = '呜…又写错了嘛 💦';
+      this.bubbleTimer = 1.25;
+    }
+    if (events.enterCelebrate) {
+      this.typeBounce.velocity -= 65;
+      this.particles.burstTheme(210, 110, 'star', char.theme.particleColors, 5);
+      this.bubbleMessage = '搞定！✨';
+      this.bubbleTimer = 0.9;
+    }
+    if (events.justStartedDizzy) {
+      this.bubbleMessage = '转得头好晕呀~ 💫';
+      this.bubbleTimer = 1.2;
+    }
+    if (events.justTriggeredVisitor) {
+      const list = getCharacterList().filter((c) => c.id !== this.characterId);
+      this.visitorId = (list[0] && list[0].id) || (this.characterId === 'whale' ? 'starlight' : 'whale');
+      const vChar = getCharacter(this.visitorId);
+      this.bubbleMessage = `${vChar.name}路过偷偷看一眼~`;
+      this.bubbleTimer = 1.8;
+    }
 
     // 1. 惊醒瞬间生成 "!" 粒子与回弹
     if (this.prevMode === 'DOZE' && this.stateMachine.mode === 'STARTLED') {
@@ -235,12 +325,54 @@ export class PetCanvasEngine {
     }
     this.prevMode = this.stateMachine.mode;
 
-    // 2. 拎起 / 摸摸头 / 挂壁探头弹簧更新
+    // 2. 拎起 / 摸摸头 / 戳脸 / 视线跟随 / 挂壁探头弹簧更新
     this.dragSwing.step(dt);
     this.patBounce.setTarget(0);
     this.patBounce.step(dt);
+    this.pokeBounce.setTarget(0);
+    this.pokeBounce.step(dt);
     this.wallPeek.setTarget(this.stateMachine.mode === 'WALL_PEEK' ? 1 : 0);
     this.wallPeek.step(dt);
+    const targetLook = this.stateMachine.features.pokeAndLook ? (this.stateMachine.mouseX - 0.5) * 0.045 : 0;
+    this.lookTilt.setTarget(targetLook);
+    this.lookTilt.step(dt);
+
+    // 3. 疯狂打字 & 投喂粒子
+    if (this.stateMachine.isHyper && !this.stateMachine.dockSide && this.stateMachine.mode === 'ACTIVE') {
+      this.hyperParticleTimer += dt;
+      if (this.hyperParticleTimer >= 0.16) {
+        this.hyperParticleTimer = 0;
+        const sideX = 210 + (Math.random() - 0.5) * 120;
+        this.particles.emit({
+          type: Math.random() > 0.38 ? 'flame' : 'note',
+          x: sideX,
+          y: 118 + Math.random() * 42,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -42 - Math.random() * 20,
+          size: 7 + Math.random() * 3,
+          color: Math.random() > 0.5 ? '#FB7185' : '#F59E0B',
+          life: 0.6
+        });
+      }
+    }
+
+    if (this.stateMachine.mode === 'FEED') {
+      this.feedParticleTimer += dt;
+      if (this.feedParticleTimer >= 0.35) {
+        this.feedParticleTimer = 0;
+        this.particles.emit({
+          type: Math.random() > 0.45 ? 'crumb' : 'heart',
+          x: 210 + (Math.random() - 0.5) * 32,
+          y: 230,
+          vx: (Math.random() - 0.5) * 36,
+          vy: -24,
+          size: 5 + Math.random() * 3,
+          color: Math.random() > 0.5 ? '#FDE68A' : '#F472B6',
+          life: 0.65,
+          gravity: 80
+        });
+      }
+    }
 
     if (this.stateMachine.mode === 'DRAGGED') {
       this.dragParticleTimer += dt;
@@ -493,8 +625,7 @@ export class PetCanvasEngine {
       }
     }
 
-    // 1. 角色渲染（正常态或换班双人态；stretch.png 已直接由泡芙袖口自然高举双臂，无需额外叠加代码手臂）
-
+    // 1. 角色渲染（正常态优先采用无垂臂 *_armless 底图以实现方案 B+C 跨桌沿前景臂衔接）
     if (hoState) {
       const clipSeat = hoState.phase !== 'exchange';
       if (hoState.outgoing) {
@@ -504,28 +635,37 @@ export class PetCanvasEngine {
         this._drawCharacterInstance(ctx, hoState.incoming, clipSeat);
       }
     } else {
-      const breathSpeed = mode === 'IDLE_CALM' || mode === 'DOZE' ? 1.8 : 2.8;
+      const breathSpeed = mode === 'IDLE_CALM' || mode === 'DOZE' ? 1.8 : (this.stateMachine.isHyper ? 5.2 : 2.8);
       const breathAmp = mode === 'STRETCH' ? 2.6 : 2.0;
       const breathY = Math.sin(this.time * breathSpeed) * breathAmp;
       const dozeNod = mode === 'DOZE' ? Math.max(0, Math.sin(this.time * 1.2)) * 5 : 0;
       const patSquash = mode === 'PAT' ? (0.045 + clamp(this.patBounce.value * 0.012, -0.02, 0.06)) : 0;
+      const pokeSway = mode === 'POKE' ? Math.sin(this.time * 18) * (this.pokeBounce.value * 0.03) : 0;
+      const dizzySway = mode === 'DIZZY' ? Math.sin(this.time * 10) * 0.08 : 0;
       const stretchScaleY = 1 + stretchProgress * 0.045 - patSquash;
-      const stretchScaleX = 1 - stretchProgress * 0.03 + patSquash * 0.9;
+      const stretchScaleX = 1 - stretchProgress * 0.03 + patSquash * 0.9 + (mode === 'POKE' ? 0.045 : 0);
+      const nightActive = this._isNightCapActive();
 
       this._drawCharacterInstance(ctx, {
         id: this.characterId,
-        offsetX: 0,
+        offsetX: mode === 'POKE' ? pokeSway * 55 : 0,
         offsetY: this.typeBounce.value * 0.14 + breathY + dozeNod - stretchProgress * 6 + patSquash * 105,
         scaleX: stretchScaleX - this.typeBounce.value * 0.0012,
         scaleY: stretchScaleY + this.typeBounce.value * 0.0014,
-        rotation: this.idleTilt.value + (stretchProgress > 0 ? Math.sin(this.time * 3.2) * 0.035 * stretchProgress : 0),
+        rotation: this.idleTilt.value + this.lookTilt.value + dizzySway + (stretchProgress > 0 ? Math.sin(this.time * 3.2) * 0.035 * stretchProgress : 0),
         alpha: 1,
         expression: this.stateMachine.getExpression(),
+        preferArmless: mode !== 'STRETCH' && mode !== 'DRAGGED',
+        nightCap: nightActive,
         waving: false
       }, true);
 
       if (mode === 'PAT') {
         this._drawPatOverlay(ctx, baseChar);
+      } else if (mode === 'POKE') {
+        this._drawPokeOverlay(ctx);
+      } else if (mode === 'DIZZY') {
+        this._drawDizzyOverlay(ctx, baseChar);
       }
     }
 
@@ -548,7 +688,7 @@ export class PetCanvasEngine {
       wheelImpulse: this.stateMachine.wheelImpulse
     });
 
-    // 3. 柔性手臂渲染
+    // 3. 方案 B+C 一体跨桌沿前景手臂渲染（伸懒腰或投喂/举牌独占双手时不叠加）
     if (hoState) {
       if (hoState.phase === 'farewell' && hoState.outgoing) {
         renderArms(ctx, {
@@ -593,7 +733,16 @@ export class PetCanvasEngine {
       });
     }
 
-    // 4. 粒子特效与换班提示小气泡
+    // 4. 创意道具叠加：投喂零食 / 喝水举牌 / 双人串门探班
+    if (!hoState && mode === 'FEED') {
+      this._drawSnackAndFeed(ctx, baseChar);
+    } else if (!hoState && mode === 'REMIND') {
+      this._drawReminderCard(ctx, baseChar);
+    } else if (!hoState && mode === 'VISITOR') {
+      this._drawVisitorCameo(ctx);
+    }
+
+    // 5. 粒子特效与小气泡
     this.particles.render(ctx);
     if (this.bubbleMessage) {
       this._drawSpeechBubble(ctx, this.bubbleMessage, hoState ? getCharacter(this.handover.toId) : baseChar);
@@ -652,66 +801,210 @@ export class PetCanvasEngine {
     ctx.restore();
   }
 
+  _isNightCapActive() {
+    if (!this.stateMachine.features.visitorAndNightCap) return false;
+    if (this.forceNightCap) return true;
+    const hr = new Date().getHours();
+    return hr >= 23 || hr < 5;
+  }
+
   _drawWallDockState(ctx, char) {
     const sprites = this.images[char.id];
     if (!sprites) return;
     const isRight = this.stateMachine.dockSide !== 'left';
     const peek = clamp(this.wallPeek.value, 0, 1);
-    const expr = this.stateMachine.getExpression();
-    const bodyImg = sprites[expr] || sprites.neutral;
-    const wallX = isRight ? LOGICAL_WIDTH : 0;
-    const dir = isRight ? -1 : 1; // 向屏幕内部探出的方向
-    const sway = Math.sin(this.time * 2.2) * 0.025;
-
-    // 贴边挂壁露出深度：休息态露出头顶与扒边小手，探头态滑出张望
-    const bodyShift = dir * lerp(-48, 52, peek);
-    const tilt = dir * (lerp(0.22, 0.14, peek) + sway);
-    const drawSize = 246;
+    const wallImg = sprites.wallPeek;
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     ctx.clip();
 
-    ctx.save();
-    ctx.translate(wallX + bodyShift, 226);
-    ctx.rotate(tilt);
-    ctx.drawImage(bodyImg, -drawSize * 0.5, -drawSize * 0.52, drawSize, drawSize);
+    if (wallImg) {
+      // 原画级侧身连贯扒墙（right_x=512，左墙水平镜像齐平 x=0）
+      const drawSize = 254;
+      const slideX = lerp(96, 0, peek); // 休息态露出一半好奇小脸与上下扶边小手，探头态滑出完整身姿
+      const breathY = Math.sin(this.time * 2.4) * 1.8;
 
-    // 底部柔雾托底，柔和过渡立绘下摆切口
-    const mistGrad = ctx.createRadialGradient(0, drawSize * 0.44, 10, 0, drawSize * 0.44, 82);
-    mistGrad.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
-    mistGrad.addColorStop(0.6, 'rgba(240, 246, 255, 0.78)');
-    mistGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = mistGrad;
+      ctx.save();
+      if (isRight) {
+        ctx.translate(LOGICAL_WIDTH + slideX, 190 + breathY);
+        ctx.drawImage(wallImg, -drawSize, -drawSize * 0.5, drawSize, drawSize);
+      } else {
+        ctx.translate(-slideX, 190 + breathY);
+        ctx.scale(-1, 1);
+        ctx.drawImage(wallImg, -drawSize, -drawSize * 0.5, drawSize, drawSize);
+      }
+      ctx.restore();
+    } else {
+      // 自定义角色未提供 wallPeek 时的兜底探头
+      const bodyImg = sprites.neutral;
+      if (bodyImg) {
+        const wallX = isRight ? LOGICAL_WIDTH : 0;
+        const dir = isRight ? -1 : 1;
+        const bodyShift = dir * lerp(-48, 52, peek);
+        ctx.save();
+        ctx.translate(wallX + bodyShift, 226);
+        ctx.rotate(dir * lerp(0.22, 0.14, peek));
+        ctx.drawImage(bodyImg, -123, -128, 246, 246);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawPokeOverlay(ctx) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(251, 113, 133, 0.32)';
     ctx.beginPath();
-    ctx.ellipse(0, drawSize * 0.44, 82, 26, 0, 0, Math.PI * 2);
+    ctx.ellipse(180, 196, 11, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(240, 196, 11, 7, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
 
-    // 位于胸侧/肩下高度的扒边小爪手，贴合窗口边沿且绝不遮挡脸颊
-    const pawX = wallX + dir * lerp(9, 12, peek);
-    for (const py of [232, 272]) {
+  _drawDizzyOverlay(ctx, char) {
+    ctx.save();
+    ctx.strokeStyle = char.theme.bowColor;
+    ctx.lineWidth = 1.8;
+    for (const cx of [190, 230]) {
       ctx.save();
-      ctx.translate(pawX, py);
+      ctx.translate(cx, 174);
+      ctx.rotate(this.time * 12);
       ctx.beginPath();
-      ctx.ellipse(-dir * 3, 0, 6, 8.5, 0, 0, Math.PI * 2);
-      ctx.fillStyle = char.theme.laceColor;
-      ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = char.theme.outline;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.ellipse(dir * 3, 0, 8, 6, 0, 0, Math.PI * 2);
-      ctx.fillStyle = char.theme.skin;
-      ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = char.theme.outline;
+      for (let a = 0; a < Math.PI * 4.5; a += 0.35) {
+        const r = a * 0.72;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (a === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
       ctx.stroke();
       ctx.restore();
     }
+    ctx.restore();
+  }
 
+  _drawSnackAndFeed(ctx, char) {
+    const progress = clamp(this.stateMachine.modeElapsed / IDLE_ACTION_DURATIONS.FEED, 0, 1);
+    const scale = clamp(1 - progress * 0.72, 0.28, 1);
+    const bob = Math.abs(Math.sin(this.time * 10)) * 4;
+    ctx.save();
+    ctx.translate(210, 238 - bob);
+    ctx.scale(scale, scale);
+
+    if (char.id === 'whale') {
+      // 可爱银蓝色小鱼干零食
+      ctx.beginPath();
+      ctx.ellipse(-2, 0, 15, 8.5, 0, 0, Math.PI * 2);
+      ctx.moveTo(11, 0);
+      ctx.lineTo(20, -7);
+      ctx.lineTo(20, 7);
+      ctx.closePath();
+      ctx.fillStyle = '#93C5FD';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#1E3A8A';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-8, -2, 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#1E3A8A';
+      ctx.fill();
+    } else {
+      // 发光金色星星糖 / 小点心
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 15 : 7;
+        const a = (Math.PI * i) / 5 - Math.PI / 2;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#FDE68A';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = char.theme.outline;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawReminderCard(ctx, char) {
+    const bob = Math.sin(this.time * 3.5) * 2.5;
+    ctx.save();
+    ctx.translate(210, 268 + bob);
+    // 木牌阴影与主体
+    ctx.fillStyle = 'rgba(20, 28, 56, 0.22)';
+    ctx.beginPath();
+    ctx.roundRect(-84, -20, 168, 40, 10);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFDF5';
+    ctx.strokeStyle = char.theme.bowColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(-86, -22, 168, 40, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 13px "Microsoft YaHei", "Segoe UI", sans-serif';
+    ctx.fillStyle = char.theme.outline;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('💧 喝口水伸个懒腰吧！', -2, -1);
+    ctx.restore();
+  }
+
+  _drawVisitorCameo(ctx) {
+    const vId = this.visitorId || (this.characterId === 'whale' ? 'starlight' : 'whale');
+    const vSprites = this.images[vId];
+    if (!vSprites) return;
+    const elapsed = this.stateMachine.modeElapsed;
+    const dur = this.stateMachine.modeDuration || IDLE_ACTION_DURATIONS.VISITOR;
+    let t = 1;
+    if (elapsed < 0.55) t = easeOutCubic(elapsed / 0.55);
+    else if (elapsed > dur - 0.55) t = easeOutCubic(clamp((dur - elapsed) / 0.55, 0, 1));
+
+    const slideX = lerp(95, 2, t);
+    const img = vSprites.wallPeek || vSprites.neutral;
+    if (!img) return;
+    const drawSize = 212;
+    ctx.save();
+    ctx.translate(-slideX, 178 + Math.sin(this.time * 3) * 2);
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, -drawSize, -drawSize * 0.5, drawSize, drawSize);
+    ctx.restore();
+  }
+
+  _drawNightCap(ctx, char) {
+    ctx.save();
+    ctx.translate(16, -226);
+    ctx.rotate(0.28 + Math.sin(this.time * 2) * 0.03);
+    // 睡帽三角主体
+    ctx.beginPath();
+    ctx.moveTo(-24, 14);
+    ctx.quadraticCurveTo(-4, -22, 26, -12);
+    ctx.quadraticCurveTo(14, 10, 22, 16);
+    ctx.closePath();
+    ctx.fillStyle = char.theme.mouseAccent;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = char.theme.outline;
+    ctx.stroke();
+
+    // 白绒边 & 尾端毛球
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(-26, 10, 50, 10, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(27, -12, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -720,7 +1013,18 @@ export class PetCanvasEngine {
     const sprites = this.images[inst.id];
     if (!sprites) return;
 
-    const bodyImg = sprites[inst.expression] || sprites.neutral;
+    const armlessMap = {
+      neutral: 'neutralArmless',
+      blink: 'blinkArmless',
+      yawn: 'yawnArmless',
+      daze: 'dazeArmless'
+    };
+    const armlessKey = inst.preferArmless ? armlessMap[inst.expression] : null;
+    const bodyImg = (armlessKey && sprites[armlessKey])
+      || sprites[inst.expression]
+      || sprites.stretch
+      || sprites.neutral;
+    if (!bodyImg) return;
     const accImg = sprites.accessory;
     const { bodyCenterX, bodyBottomY, bodyWidth, bodyHeight, accessory } = cfg.anchors;
 
@@ -767,6 +1071,10 @@ export class PetCanvasEngine {
 
     // 绘制角色主体立绘（以身底部对齐桌面后缘）
     ctx.drawImage(bodyImg, -bodyWidth * 0.5, -bodyHeight, bodyWidth, bodyHeight);
+
+    if (inst.nightCap) {
+      this._drawNightCap(ctx, cfg);
+    }
 
     // 空中跃起换班时，在半身底端加一朵萌系云朵光晕遮住切口
     if (!clipToDesk) {

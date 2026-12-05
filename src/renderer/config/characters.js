@@ -5,7 +5,7 @@ const SHARED_HAND_SPRITES = {
     palmX: 164,
     palmY: 184,
     scale: 0.20,
-    sleeveCap: { a: [102, 25], b: [20, 96], dir: [-60, -160], taper: 0.80 }
+    sleeveCap: { a: [102, 25], b: [20, 96], taper: 0.80 }
   },
   mouse: {
     pivotX: 178,
@@ -13,22 +13,22 @@ const SHARED_HAND_SPRITES = {
     palmX: 98,
     palmY: 200,
     scale: 0.20,
-    sleeveCap: { a: [141, 31], b: [236, 100], dir: [60, -160], taper: 0.80 }
+    sleeveCap: { a: [141, 31], b: [236, 100], taper: 0.80 }
   }
 };
 
-const SHARED_BODY_ANCHORS = {
+export const SHARED_BODY_ANCHORS = {
   bodyCenterX: 210,
   bodyBottomY: 330,
   bodyWidth: 256,
   bodyHeight: 256,
-  leftShoulder: { x: 169, y: 248 },
-  rightShoulder: { x: 248, y: 248 },
-  mouseShoulder: { x: 169, y: 248 },
-  typeShoulder: { x: 248, y: 248 },
+  leftShoulder: { x: 171, y: 252 },
+  rightShoulder: { x: 248, y: 252 },
+  mouseShoulder: { x: 171, y: 252 },
+  typeShoulder: { x: 248, y: 252 },
   stretchLeftShoulder: { x: 184, y: 244 },
   stretchRightShoulder: { x: 236, y: 244 },
-  leftRestHand: { x: 248, y: 266 },
+  leftRestHand: { x: 248, y: 264 },
   handSprites: SHARED_HAND_SPRITES
 };
 
@@ -38,14 +38,22 @@ export const CHARACTERS = {
     name: '鲸鱼娘',
     greeting: '咕噜噜~ 交给我吧！',
     farewell: '下班游走啦~',
+    builtin: true,
     assets: {
       neutral: '../../assets/characters/whale/neutral.png',
       blink: '../../assets/characters/whale/blink.png',
       yawn: '../../assets/characters/whale/yawn.png',
       daze: '../../assets/characters/whale/daze.png',
+      neutralArmless: '../../assets/characters/whale/neutral_armless.png',
+      blinkArmless: '../../assets/characters/whale/blink_armless.png',
+      yawnArmless: '../../assets/characters/whale/yawn_armless.png',
+      dazeArmless: '../../assets/characters/whale/daze_armless.png',
       stretch: '../../assets/characters/whale/stretch.png',
+      stretch1: '../../assets/characters/whale/stretch_1.png',
+      stretch3: '../../assets/characters/whale/stretch_3.png',
       wave: '../../assets/characters/whale/wave.png',
       lifted: '../../assets/characters/whale/lifted.png',
+      wallPeek: '../../assets/characters/whale/wall_peek.png',
       handType: '../../assets/characters/whale/hand_type.png',
       handMouse: '../../assets/characters/whale/hand_mouse.png',
       accessory: '../../assets/characters/whale/tail.png'
@@ -90,14 +98,22 @@ export const CHARACTERS = {
     name: '星光娘',
     greeting: '星光接班啦 ✨',
     farewell: '去宇宙打盹咯~',
+    builtin: true,
     assets: {
       neutral: '../../assets/characters/starlight/neutral.png',
       blink: '../../assets/characters/starlight/blink.png',
       yawn: '../../assets/characters/starlight/yawn.png',
       daze: '../../assets/characters/starlight/daze.png',
+      neutralArmless: '../../assets/characters/starlight/neutral_armless.png',
+      blinkArmless: '../../assets/characters/starlight/blink_armless.png',
+      yawnArmless: '../../assets/characters/starlight/yawn_armless.png',
+      dazeArmless: '../../assets/characters/starlight/daze_armless.png',
       stretch: '../../assets/characters/starlight/stretch.png',
+      stretch1: '../../assets/characters/starlight/stretch_1.png',
+      stretch3: '../../assets/characters/starlight/stretch_3.png',
       wave: '../../assets/characters/starlight/wave.png',
       lifted: '../../assets/characters/starlight/lifted.png',
+      wallPeek: '../../assets/characters/starlight/wall_peek.png',
       handType: '../../assets/characters/starlight/hand_type.png',
       handMouse: '../../assets/characters/starlight/hand_mouse.png',
       accessory: '../../assets/characters/starlight/halo.png'
@@ -139,6 +155,36 @@ export const CHARACTERS = {
   }
 };
 
+export const CUSTOM_CHARACTERS = {};
+
+/**
+ * 动态注册由设置与宠物工坊加载的自定义角色列表，兼容现有内置角色查询。
+ */
+export function registerCustomCharacters(list = []) {
+  for (const key of Object.keys(CUSTOM_CHARACTERS)) {
+    delete CUSTOM_CHARACTERS[key];
+  }
+  for (const item of list) {
+    if (!item || !item.id || item.id in CHARACTERS) continue;
+    CUSTOM_CHARACTERS[item.id] = {
+      ...item,
+      builtin: false,
+      anchors: {
+        ...SHARED_BODY_ANCHORS,
+        ...(item.anchors || {})
+      }
+    };
+  }
+}
+
+export function getAllCharacters() {
+  return { ...CHARACTERS, ...CUSTOM_CHARACTERS };
+}
+
+export function getCharacterList() {
+  return [...Object.values(CHARACTERS), ...Object.values(CUSTOM_CHARACTERS)];
+}
+
 export function getCharacter(id) {
-  return CHARACTERS[id] || CHARACTERS.whale;
+  return CHARACTERS[id] || CUSTOM_CHARACTERS[id] || CHARACTERS.whale;
 }

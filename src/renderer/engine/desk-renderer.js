@@ -78,25 +78,44 @@ export function renderDeskAndPeripherals(ctx, {
   ctx.strokeStyle = t.deskOutline;
   ctx.stroke();
 
-  // 3. 桌面顶面（左右对称柔和弧度）
+  // 3. 桌面顶面（渐变高亮 + 柔化后边线，与跨桌沿前景手臂自然融合不切割）
+  const topGrad = ctx.createLinearGradient(210, 242, 210, 318);
+  topGrad.addColorStop(0, lerpColor(t.deskTop, '#FFFFFF', 0.55));
+  topGrad.addColorStop(1, t.deskTop);
+
   ctx.beginPath();
   ctx.moveTo(52, 276);
   ctx.quadraticCurveTo(210, 242, 368, 276);
   ctx.lineTo(364, 318);
   ctx.quadraticCurveTo(210, 302, 56, 318);
   ctx.closePath();
-  ctx.fillStyle = t.deskTop;
+  ctx.fillStyle = topGrad;
   ctx.fill();
-  ctx.lineWidth = 2.2;
+
+  // 后边线仅保留低对比 1.5px 柔边，消除硬线条切手臂的割裂感
+  ctx.beginPath();
+  ctx.moveTo(52, 276);
+  ctx.quadraticCurveTo(210, 242, 368, 276);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = lerpColor(t.deskOutline, t.deskTop, 0.38);
+  ctx.stroke();
+
+  // 前/侧边保持清晰桌沿轮廓
+  ctx.beginPath();
+  ctx.moveTo(368, 276);
+  ctx.lineTo(364, 318);
+  ctx.quadraticCurveTo(210, 302, 56, 318);
+  ctx.lineTo(52, 276);
+  ctx.lineWidth = 2.0;
   ctx.strokeStyle = t.deskOutline;
   ctx.stroke();
 
-  // 桌面高光边线
+  // 桌面柔和前高光边线
   ctx.beginPath();
   ctx.moveTo(60, 278);
   ctx.quadraticCurveTo(210, 246, 360, 278);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.74)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
   // 4. 左侧透视鼠标垫与 180° 翻转朝外迷你鼠标

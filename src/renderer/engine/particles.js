@@ -126,6 +126,23 @@ export class ParticleSystem {
         case 'tear':
           drawTear(ctx, p.size, p.color);
           break;
+        case 'flame':
+          drawFlame(ctx, p.size, p.color);
+          break;
+        case 'note':
+          ctx.font = `bold ${Math.round(p.size + 4)}px "Segoe UI", sans-serif`;
+          ctx.fillStyle = p.color;
+          ctx.fillText(p.text || '♪', 0, 0);
+          break;
+        case 'crumb':
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size * 0.48, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        case 'sweat':
+          drawTear(ctx, p.size, '#BAE6FD');
+          break;
         case 'zzz':
           ctx.font = `bold ${Math.round(p.size)}px "Segoe UI", sans-serif`;
           ctx.fillStyle = p.color;
@@ -218,4 +235,17 @@ function drawTear(ctx, size, color) {
   ctx.strokeStyle = '#FFFFFF';
   ctx.lineWidth = 1;
   ctx.stroke();
+}
+
+function drawFlame(ctx, size, color) {
+  ctx.beginPath();
+  ctx.moveTo(0, -size);
+  ctx.bezierCurveTo(size * 0.85, -size * 0.15, size * 0.8, size * 0.75, 0, size * 0.85);
+  ctx.bezierCurveTo(-size * 0.8, size * 0.75, -size * 0.85, -size * 0.15, 0, -size);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(0, size * 0.25, size * 0.35, 0, Math.PI * 2);
+  ctx.fillStyle = '#FEF08A';
+  ctx.fill();
 }

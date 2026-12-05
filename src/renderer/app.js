@@ -10,7 +10,13 @@ async function bootstrap() {
   let globalClickThrough = Boolean(initialSettings.clickThrough);
 
   const engine = new PetCanvasEngine(canvas, initialSettings.characterId || 'whale');
-  await engine.loadAssets();
+  const initialCustomChars = window.petAPI?.getCustomCharacters
+    ? await window.petAPI.getCustomCharacters()
+    : [];
+  await engine.loadAssets(initialCustomChars);
+  if (initialSettings.features) {
+    engine.setFeatures(initialSettings.features);
+  }
 
   if (window.petAPI && window.petAPI.isPreviewCaptureMode && window.petAPI.isPreviewCaptureMode()) {
     await runPreviewCapture(engine, canvas);
@@ -23,14 +29,33 @@ async function bootstrap() {
     });
 
     window.petAPI.onCommand((cmd) => {
+      const now = performance.now();
       if (cmd.type === 'switch-character') {
         engine.startHandover(cmd.targetId);
       } else if (cmd.type === 'idle-action') {
-        engine.triggerIdleAction(cmd.action, performance.now());
+        engine.triggerIdleAction(cmd.action, now);
       } else if (cmd.type === 'pat') {
-        engine.triggerPat(performance.now());
+        engine.triggerPat(now);
+      } else if (cmd.type === 'poke') {
+        engine.triggerPoke(now);
+      } else if (cmd.type === 'feed') {
+        engine.triggerFeed(now);
+      } else if (cmd.type === 'remind') {
+        engine.triggerReminder(now);
+      } else if (cmd.type === 'visitor') {
+        engine.triggerVisitor(now);
+      } else if (cmd.type === 'reload-characters' && Array.isArray(cmd.customCharacters)) {
+        engine.loadAssets(cmd.customCharacters);
+      } else if (cmd.type === 'update-features' && cmd.features) {
+        engine.setFeatures(cmd.features);
       }
     });
+
+    if (window.petAPI.onCustomCharacters) {
+      window.petAPI.onCustomCharacters((chars) => {
+        engine.loadAssets(chars);
+      });
+    }
 
     if (window.petAPI.onDockState) {
       window.petAPI.onDockState((dockState) => {
@@ -44,6 +69,9 @@ async function bootstrap() {
       }
       if (typeof nextSettings.clickThrough === 'boolean') {
         globalClickThrough = nextSettings.clickThrough;
+      }
+      if (nextSettings.features) {
+        engine.setFeatures(nextSettings.features);
       }
     });
   }
@@ -137,7 +165,14 @@ async function bootstrap() {
         window.petAPI.endDrag();
       }
     } else if (e && e.type === 'pointerup') {
-      engine.triggerPat(now);
+      const pt = toLogicalCoords(e);
+      if (engine.stateMachine.mode === 'REMIND') {
+        engine.dismissReminder(now);
+      } else if (pt.y >= 165 && pt.y <= 235) {
+        engine.triggerPoke(now);
+      } else {
+        engine.triggerPat(now);
+      }
     }
   }
 
@@ -193,14 +228,14 @@ async function runPreviewCapture(engine, canvas) {
   let now = stepFrames(30, 0.016, 1000);
   await window.petAPI.savePreviewFrame('preview-whale-idle', canvas.toDataURL('image/png'));
 
-  // 2. 鲸鱼娘伸懒腰（无垂臂，只高举一双可爱手臂）
+  // 2. 鲸鱼娘四阶段伸懒腰（推进到 stretch_3 舒展峰值）
   engine.triggerIdleAction('STRETCH', now + 20);
-  now = stepFrames(50, 0.016, now + 20);
+  now = stepFrames(110, 0.016, now + 20);
   await window.petAPI.savePreviewFrame('preview-whale-stretch', canvas.toDataURL('image/png'));
   engine.handleInput({ t: 'mm', x: 0.5, y: 0.5 }, now + 16);
   now = stepFrames(10, 0.016, now + 16);
 
-  // 3. 鲸鱼娘打字+握鼠态（右侧敲左区键盘，左侧正面握 180° 翻转鼠标点左键）
+  // 3. 鲸鱼娘打字+握鼠态（方案 B+C 跨桌沿无缝连接 + AO 投影）
   engine.handleInput({ t: 'mm', x: 0.62, y: 0.58 }, now + 16);
   engine.handleInput({ t: 'md', b: 'l' }, now + 16);
   engine.handleInput({ t: 'kd', k: 0x41 }, now + 16); // A -> left
@@ -220,8 +255,10 @@ async function runPreviewCapture(engine, canvas) {
   engine.triggerPat(now + 16);
   now = stepFrames(16, 0.016, now + 16);
   await window.petAPI.savePreviewFrame('preview-whale-pat', canvas.toDataURL('image/png'));
+  engine.handleInput({ t: 'mm', x: 0.5, y: 0.5 }, now + 16);
+  now = stepFrames(10, 0.016, now + 16);
 
-  // 6. 右侧桌面边缘挂壁探头动画
+  // 6. 原画级右侧桌面边缘挂壁探头动画
   engine.setDockSide('right', now + 20);
   now = stepFrames(10, 0.016, now + 20);
   engine.triggerWallPeek();
@@ -230,15 +267,47 @@ async function runPreviewCapture(engine, canvas) {
   engine.setDockSide(null, now + 16);
   now = stepFrames(10, 0.016, now + 16);
 
-  // 7. 鲸鱼娘 -> 星光娘换班空中击掌瞬间 (t ≈ 0.86s)
+  // 7. 投喂小鱼干零食
+  engine.triggerFeed(now + 16);
+  now = stepFrames(28, 0.016, now + 16);
+  await window.petAPI.savePreviewFrame('preview-whale-feed', canvas.toDataURL('image/png'));
+  engine.handleInput({ t: 'mm', x: 0.5, y: 0.5 }, now + 16);
+  now = stepFrames(8, 0.016, now + 16);
+
+  // 8. 喝水护眼木牌提醒
+  engine.bubbleMessage = null;
+  engine.bubbleTimer = 0;
+  engine.triggerReminder(now + 16);
+  now = stepFrames(20, 0.016, now + 16);
+  await window.petAPI.savePreviewFrame('preview-whale-remind', canvas.toDataURL('image/png'));
+  engine.dismissReminder(now + 16);
+  now = stepFrames(8, 0.016, now + 16);
+
+  // 9. 搭档串门探头
+  engine.triggerVisitor(now + 16);
+  now = stepFrames(42, 0.016, now + 16);
+  await window.petAPI.savePreviewFrame('preview-whale-visitor', canvas.toDataURL('image/png'));
+  engine.handleInput({ t: 'mm', x: 0.5, y: 0.5 }, now + 16);
+  now = stepFrames(8, 0.016, now + 16);
+
+  // 10. HYPER 狂暴打字态
+  for (let k = 0; k < 14; k++) {
+    engine.handleInput({ t: 'kd', k: 0x41 + (k % 5) }, now + k * 45);
+  }
+  now = stepFrames(10, 0.016, now + 650);
+  await window.petAPI.savePreviewFrame('preview-whale-hyper', canvas.toDataURL('image/png'));
+  engine.handleInput({ t: 'ku', k: 0x41 }, now + 200);
+  now = stepFrames(16, 0.016, now + 220);
+
+  // 11. 鲸鱼娘 -> 星光娘换班空中击掌瞬间 (t ≈ 0.86s)
   engine.startHandover('starlight');
   now = stepFrames(54, 0.016, now + 300);
   await window.petAPI.savePreviewFrame('preview-handover-clap', canvas.toDataURL('image/png'));
 
-  // 8. 完成换班后，星光娘伸懒腰（闭眼微笑 + 双臂高举伸懒腰 + 星光粒子）
+  // 12. 完成换班后，星光娘四阶段伸懒腰（舒展峰值）
   now = stepFrames(80, 0.016, now);
   engine.triggerIdleAction('STRETCH', now);
-  now = stepFrames(50, 0.016, now);
+  now = stepFrames(110, 0.016, now);
   await window.petAPI.savePreviewFrame('preview-starlight-stretch', canvas.toDataURL('image/png'));
 
   window.petAPI.finishPreviewCapture();

@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { CharacterStore } = require('../src/main/character-store.js');
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('CharacterStore 支持自定义角色保存、读取、删除与 manifest 持久化', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapmate-store-'));
+  try {
+    const store = new CharacterStore(tmpDir);
+    assert.deepEqual(store.listCustomCharacters(), []);
+
+    const saved = store.saveCustomCharacter({
+      id: 'straw_bunny',
+      name: '草莓兔',
+      greeting: '蹦蹦跳跳来上班！',
+      theme: { bowColor: '#F472B6' },
+      images: {
+        neutral: TINY_PNG_DATA_URL,
+        handMouse: TINY_PNG_DATA_URL,
+        wallPeek: TINY_PNG_DATA_URL
+      }
+    });
+
+    assert.equal(saved.id, 'straw_bunny');
+    assert.equal(saved.name, '草莓兔');
+    assert.equal(saved.builtin, false);
+    assert.ok(saved.assets.neutral.startsWith('tapmate-custom://straw_bunny/neutral.png'));
+    assert.ok(fs.existsSync(path.join(tmpDir, 'straw_bunny', 'neutral.png')));
+
+    // 新实例从磁盘重新读取 manifest.json 验证持久化
+    const reloaded = new CharacterStore(tmpDir);
+    const list = reloaded.listCustomCharacters();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, 'straw_bunny');
+    assert.ok(list[0].assets.wallPeek);
+
+    assert.equal(reloaded.deleteCustomCharacter('straw_bunny'), true);
+    assert.equal(reloaded.listCustomCharacters().length, 0);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'straw_bunny')), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('CharacterStore 严防目录穿越与非法 ID / 内置覆盖', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapmate-sec-'));
+  try {
+    const store = new CharacterStore(tmpDir);
+    assert.throws(() => store.validateId('../etc'));
+    assert.throws(() => store.validateId('whale'));
+    assert.throws(() => store.validateId('starlight'));
+
+    assert.equal(store.resolveCustomAssetPath('..', 'passwd.png'), null);
+    assert.equal(store.resolveCustomAssetPath('ok_id', '../secret.png'), null);
+    assert.equal(store.resolveCustomAssetPath('ok_id', 'evil.exe'), null);
+
+    const safePath = store.resolveCustomAssetPath('ok_id', 'neutral.png');
+    assert.ok(safePath && safePath.startsWith(path.resolve(tmpDir) + path.sep));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

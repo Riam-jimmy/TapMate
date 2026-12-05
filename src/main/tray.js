@@ -2,10 +2,10 @@ const { app, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-const CHARACTER_LABELS = {
-  whale: '鲸鱼娘',
-  starlight: '星光娘'
-};
+const BUILTIN_CHARACTERS = [
+  { id: 'whale', name: '鲸鱼娘' },
+  { id: 'starlight', name: '星光娘' }
+];
 
 const SCALE_OPTIONS = [
   { value: 0.75, label: '75% (迷你)' },
@@ -16,16 +16,61 @@ const SCALE_OPTIONS = [
 
 function buildContextMenuTemplate(getSettings, actions) {
   const settings = getSettings();
-  const activeName = CHARACTER_LABELS[settings.characterId] || '鲸鱼娘';
+  const customChars = typeof actions.getCustomCharacters === 'function' ? actions.getCustomCharacters() : [];
+  const allChars = [
+    ...BUILTIN_CHARACTERS,
+    ...customChars.map((c) => ({ id: c.id, name: c.name || c.id }))
+  ];
+  const activeChar = allChars.find((c) => c.id === settings.characterId) || BUILTIN_CHARACTERS[0];
 
   return [
     {
-      label: `当前值班：${activeName}`,
+      label: `当前值班：${activeChar.name}`,
       enabled: false
     },
     {
-      label: '换班！（切换宠物）',
+      label: '换班！（下一位宠物）',
       click: () => actions.switchCharacter()
+    },
+    {
+      label: '选择值班宠物',
+      submenu: allChars.map((c) => ({
+        label: c.name,
+        type: 'radio',
+        checked: settings.characterId === c.id,
+        click: () => actions.switchCharacter(c.id)
+      }))
+    },
+    {
+      label: '⚙️ 设置与宠物工坊...',
+      click: () => actions.openSettings()
+    },
+    { type: 'separator' },
+    {
+      label: '🐟 投喂小零食',
+      click: () => actions.triggerCommand({ type: 'feed' })
+    },
+    {
+      label: '✨ 互动动作预览',
+      submenu: [
+        { label: '摸摸头', click: () => actions.triggerPat() },
+        { label: '戳戳脸蛋', click: () => actions.triggerCommand({ type: 'poke' }) },
+        { label: '喝水休息提醒', click: () => actions.triggerCommand({ type: 'remind' }) },
+        { label: '搭档串门探头', click: () => actions.triggerCommand({ type: 'visitor' }) },
+        { type: 'separator' },
+        { label: '左侧边缘挂壁探头', click: () => actions.setDockSide('left') },
+        { label: '右侧边缘挂壁探头', click: () => actions.setDockSide('right') },
+        { label: '解除挂壁回桌面', enabled: Boolean(settings.dockSide), click: () => actions.setDockSide(null) }
+      ]
+    },
+    {
+      label: '闲置表演预览',
+      submenu: [
+        { label: '打哈欠', click: () => actions.triggerIdleAction('YAWN') },
+        { label: '伸懒腰', click: () => actions.triggerIdleAction('STRETCH') },
+        { label: '发呆', click: () => actions.triggerIdleAction('DAZE') },
+        { label: '小憩打盹', click: () => actions.triggerIdleAction('DOZE') }
+      ]
     },
     { type: 'separator' },
     {
@@ -48,24 +93,6 @@ function buildContextMenuTemplate(getSettings, actions) {
       type: 'checkbox',
       checked: Boolean(settings.alwaysOnTop),
       click: (item) => actions.setAlwaysOnTop(item.checked)
-    },
-    {
-      label: '闲置表演预览',
-      submenu: [
-        { label: '打哈欠', click: () => actions.triggerIdleAction('YAWN') },
-        { label: '伸懒腰', click: () => actions.triggerIdleAction('STRETCH') },
-        { label: '发呆', click: () => actions.triggerIdleAction('DAZE') },
-        { label: '小憩打盹', click: () => actions.triggerIdleAction('DOZE') }
-      ]
-    },
-    {
-      label: '互动动作预览',
-      submenu: [
-        { label: '摸摸头', click: () => actions.triggerPat() },
-        { label: '左侧边缘挂壁探头', click: () => actions.setDockSide('left') },
-        { label: '右侧边缘挂壁探头', click: () => actions.setDockSide('right') },
-        { label: '解除挂壁回桌面', enabled: Boolean(settings.dockSide), click: () => actions.setDockSide(null) }
-      ]
     },
     {
       label: '重置窗口位置',
@@ -104,7 +131,7 @@ function createTrayManager(getSettings, actions) {
   }
 
   tray.on('double-click', () => {
-    actions.switchCharacter();
+    actions.openSettings();
   });
 
   refreshMenu();

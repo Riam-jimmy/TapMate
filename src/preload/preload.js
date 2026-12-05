@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('petAPI', {
   getInitialSettings: () => ipcRenderer.invoke('pet:get-initial-settings'),
+  getCustomCharacters: () => ipcRenderer.invoke('pet:get-custom-characters'),
   setIgnoreMouse: (ignore) => ipcRenderer.send('window:set-ignore-mouse', ignore),
   moveWindow: (x, y) => ipcRenderer.send('window:drag-move', { x, y }),
   endDrag: () => ipcRenderer.send('window:drag-end'),
@@ -26,6 +27,11 @@ contextBridge.exposeInMainWorld('petAPI', {
     const listener = (_event, dockState) => cb(dockState);
     ipcRenderer.on('pet:dock-state', listener);
     return () => ipcRenderer.removeListener('pet:dock-state', listener);
+  },
+  onCustomCharacters: (cb) => {
+    const listener = (_event, chars) => cb(chars);
+    ipcRenderer.on('pet:custom-characters', listener);
+    return () => ipcRenderer.removeListener('pet:custom-characters', listener);
   },
   isPreviewCaptureMode: () => process.argv.includes('--capture-previews'),
   savePreviewFrame: (name, dataUrl) => ipcRenderer.invoke('pet:save-preview', { name, dataUrl }),

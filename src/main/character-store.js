@@ -1,0 +1,213 @@
+const fs = require('fs');
+const path = require('path');
+
+const SAFE_ID_RE = /^[a-z0-9_-]{1,40}$/;
+const SAFE_FILE_RE = /^[a-zA-Z0-9_-]{1,64}\.png$/;
+const BUILTIN_IDS = new Set(['whale', 'starlight']);
+
+function getDefaultBaseDir() {
+  const { app } = require('electron');
+  return path.join(app.getPath('userData'), 'custom-characters');
+}
+
+function decodeDataUrlToPngBuffer(dataUrlOrBase64) {
+  if (typeof dataUrlOrBase64 !== 'string' || !dataUrlOrBase64.trim()) {
+    throw new Error('图像数据为空');
+  }
+  const trimmed = dataUrlOrBase64.trim();
+  const match = /^data:image\/(?:png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(trimmed);
+  const b64 = match ? match[1].replace(/\s+/g, '') : trimmed.replace(/\s+/g, '');
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf || buf.length < 16) {
+    throw new Error('无效的图片编码数据');
+  }
+  return buf;
+}
+
+class CharacterStore {
+  constructor(baseDir = null) {
+    this._customBaseDir = baseDir ? path.resolve(baseDir) : null;
+  }
+
+  getBaseDir() {
+    if (!this._customBaseDir) {
+      this._customBaseDir = path.resolve(getDefaultBaseDir());
+    }
+    return this._customBaseDir;
+  }
+
+  getManifestPath() {
+    return path.join(this.getBaseDir(), 'manifest.json');
+  }
+
+  _ensureDir(dirPath) {
+    fs.mkdirSync(dirPath, { recursive: true });
+  }
+
+  _readManifestRaw() {
+    const manifestPath = this.getManifestPath();
+    if (!fs.existsSync(manifestPath)) {
+      return { version: 1, characters: [] };
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      if (parsed && Array.isArray(parsed.characters)) {
+        return { version: 1, characters: parsed.characters };
+      }
+    } catch {
+      // 损坏的 manifest 自动回退空列表
+    }
+    return { version: 1, characters: [] };
+  }
+
+  _writeManifestRaw(manifest) {
+    this._ensureDir(this.getBaseDir());
+    fs.writeFileSync(this.getManifestPath(), JSON.stringify(manifest, null, 2), 'utf-8');
+  }
+
+  validateId(id) {
+    if (typeof id !== 'string' || !SAFE_ID_RE.test(id)) {
+      throw new Error('角色 ID 仅允许小写字母、数字、连字符和下划线，长度 1-40 位');
+    }
+    if (BUILTIN_IDS.has(id)) {
+      throw new Error('不能覆盖内置角色 ID');
+    }
+    return id;
+  }
+
+  resolveCustomAssetPath(charId, filename) {
+    if (typeof charId !== 'string' || !SAFE_ID_RE.test(charId)) {
+      return null;
+    }
+    if (typeof filename !== 'string' || !SAFE_FILE_RE.test(filename)) {
+      return null;
+    }
+    const baseDir = path.resolve(this.getBaseDir());
+    const targetPath = path.resolve(baseDir, charId, filename);
+    const expectedPrefix = baseDir + path.sep;
+    if (!targetPath.startsWith(expectedPrefix)) {
+      return null;
+    }
+    return targetPath;
+  }
+
+  listCustomCharacters() {
+    const manifest = this._readManifestRaw();
+    return manifest.characters.map((entry) => {
+      const stamp = entry.updatedAt || 1;
+      const assets = {};
+      for (const [assetKey, fileName] of Object.entries(entry.files || {})) {
+        const resolved = this.resolveCustomAssetPath(entry.id, fileName);
+        if (resolved && fs.existsSync(resolved)) {
+          assets[assetKey] = `tapmate-custom://${entry.id}/${fileName}?v=${stamp}`;
+        }
+      }
+      return {
+        id: entry.id,
+        name: entry.name || entry.id,
+        greeting: entry.greeting || '你好呀，今天也要一起加油！',
+        farewell: entry.farewell || '先休息一下咯~',
+        builtin: false,
+        createdAt: entry.createdAt || stamp,
+        updatedAt: stamp,
+        theme: entry.theme || {},
+        assets
+      };
+    });
+  }
+
+  saveCustomCharacter(payload = {}) {
+    const rawId = (payload.id || `custom_${Date.now().toString(36)}`).toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    const id = this.validateId(rawId);
+    const name = String(payload.name || '我的桌宠').trim().slice(0, 24) || '我的桌宠';
+    const greeting = String(payload.greeting || '咕噜~ 新伙伴来报到啦！').trim().slice(0, 60);
+    const farewell = String(payload.farewell || '下班去喝奶茶咯~').trim().slice(0, 60);
+    const images = payload.images || {};
+
+    if (!images.neutral) {
+      throw new Error('自定义角色必须提供基础坐姿立绘 (neutral)');
+    }
+
+    const charDir = path.resolve(this.getBaseDir(), id);
+    const expectedPrefix = path.resolve(this.getBaseDir()) + path.sep;
+    if (!charDir.startsWith(expectedPrefix)) {
+      throw new Error('非法角色存储路径');
+    }
+    this._ensureDir(charDir);
+
+    const allowedKeys = [
+      'neutral',
+      'blink',
+      'yawn',
+      'daze',
+      'neutralArmless',
+      'blinkArmless',
+      'yawnArmless',
+      'dazeArmless',
+      'stretch',
+      'stretch1',
+      'stretch3',
+      'wave',
+      'lifted',
+      'wallPeek',
+      'handType',
+      'handMouse'
+    ];
+
+    const files = {};
+    for (const key of allowedKeys) {
+      if (!images[key]) continue;
+      const safeFile = `${key}.png`;
+      const outPath = this.resolveCustomAssetPath(id, safeFile);
+      if (!outPath) continue;
+      const buf = decodeDataUrlToPngBuffer(images[key]);
+      fs.writeFileSync(outPath, buf);
+      files[key] = safeFile;
+    }
+
+    const now = Date.now();
+    const manifest = this._readManifestRaw();
+    const existingIdx = manifest.characters.findIndex((c) => c.id === id);
+    const record = {
+      id,
+      name,
+      greeting,
+      farewell,
+      createdAt: existingIdx >= 0 ? (manifest.characters[existingIdx].createdAt || now) : now,
+      updatedAt: now,
+      theme: payload.theme || {},
+      files
+    };
+
+    if (existingIdx >= 0) {
+      manifest.characters[existingIdx] = record;
+    } else {
+      manifest.characters.push(record);
+    }
+    this._writeManifestRaw(manifest);
+
+    return this.listCustomCharacters().find((c) => c.id === id);
+  }
+
+  deleteCustomCharacter(id) {
+    this.validateId(id);
+    const manifest = this._readManifestRaw();
+    const nextChars = manifest.characters.filter((c) => c.id !== id);
+    if (nextChars.length === manifest.characters.length) {
+      return false;
+    }
+    manifest.characters = nextChars;
+    this._writeManifestRaw(manifest);
+
+    const charDir = path.resolve(this.getBaseDir(), id);
+    const expectedPrefix = path.resolve(this.getBaseDir()) + path.sep;
+    if (charDir.startsWith(expectedPrefix) && fs.existsSync(charDir)) {
+      fs.rmSync(charDir, { recursive: true, force: true });
+    }
+    return true;
+  }
+}
+
+module.exports = {
+  CharacterStore
+};

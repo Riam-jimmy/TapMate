@@ -119,7 +119,7 @@ TapMate/
    - 主进程新增 `pet:dock-state` IPC 通道在拖动结束接近显示器左/右边缘时同步 `left` / `right` / `null` 挂壁状态给渲染层触发 `WALL_HANG` / `WALL_PEEK` 动画，托盘菜单提供「互动预览」入口。
 2. **Windows 免黑框 `.exe` 打包规范**：
    - `native/InputHook.cs` 使用 `/target:exe` 编译以保障 `Console.OutputEncoding` 与 `stdout` 管道正常通信（实测 `/target:winexe` 无控制台句柄会导致设置编码抛出 `IOException`），由主进程 `input-bridge.js` 通过 `spawn(..., { windowsHide: true })` 隐藏拉起，彻底消除控制台黑框。
-   - 主进程通过 `app && app.isPackaged` 自动切换开发目录与 `process.resourcesPath` 路径，通过 `electron-builder`（配置 `signAndEditExecutable: false`、`assets/app-icon.ico` 与 `extraResources`）输出绿色免安装版（`dist/win-unpacked/TapMate.exe`）与单文件便携版（`dist/TapMate-1.0.0-portable.exe`）。
+   - 主进程通过 `app && app.isPackaged` 自动切换开发目录与 `process.resourcesPath` 路径，通过 `electron-builder`（`compression: "maximum"`、`afterPack: "scripts/after-pack.js"` 剔除多余语言包、`signAndEditExecutable: false`、`assets/app-icon.ico` 与 `extraResources`）输出标准安装版（`dist/TapMate-Setup-1.0.0.exe`）与绿色目录版（`dist/win-unpacked/TapMate.exe`）；另提供 `spec/03-v2-upgrade.md` 涵盖设置窗、双模式工坊、`tapmate-custom://` 与方案 B+C 渲染层。
 3. **绿幕去背与本地表情合成管线**（`scripts/process-assets.py`）：
    - 原始生成图采用纯亮绿背景（`#00FF00`），通过强纯绿种子与四边连通洪泛去背（覆盖发丝/呆毛/星环内封闭绿孔）+ 边缘 Green Despill 消除绿边，100% 保留白色蕾丝与眼睛高光；同时优先保留已生成的 `hand_type_raw.png`、`hand_mouse_raw.png`、`stretch_raw.png` 原画素材。
    - 针对对齐后的角色面部区域，支持基于刘海发丝保护掩码与周围皮肤邻域扩散修复（Inpainting）的本地表情差分迁移与矢量超采样合成。

@@ -8,13 +8,16 @@
     "process:assets": "py scripts/process-assets.py",
     "start": "electron .",
     "test": "node --test tests/*.test.mjs",
-    "build:exe": "npm run build:hook && electron-builder --win"
+    "build:exe": "npm run build:hook && electron-builder --win",
+    "build:portable": "npm run build:hook && electron-builder --win portable"
   },
   "private": true,
   "build": {
     "appId": "com.tapmate.desktop",
     "productName": "TapMate",
     "asar": true,
+    "compression": "maximum",
+    "afterPack": "scripts/after-pack.js",
     "files": [
       "src/**/*",
       "assets/characters/**/*",
@@ -36,18 +39,26 @@
       "signAndEditExecutable": false,
       "target": [
         {
-          "target": "dir",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
         },
         {
-          "target": "portable",
+          "target": "dir",
           "arch": [
             "x64"
           ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TapMate",
+      "artifactName": "TapMate-Setup-${version}.exe"
     },
     "portable": {
       "artifactName": "TapMate-${version}-portable.exe"

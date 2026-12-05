@@ -211,18 +211,35 @@ def process_character(char_id: str, accessory_name: str):
             aligned.save(out_char / f"{expr}.png")
             print(f"[OK] {char_id}/{expr}.png")
 
-    stretch_path = raw_char / "stretch_raw.png"
-    if stretch_path.exists():
-        cleaned = remove_chroma_green(Image.open(stretch_path))
-        # 优先尝试与 neutral 完全同比例对齐；若高举双臂超出画布顶部再自适应缩放
-        aligned_ref = place_using_reference_transform(cleaned, ref_bbox, ref_src_size)
-        sx0, sy0, sx1, sy1 = find_bbox(aligned_ref)
-        if sy0 >= 8:
-            aligned_ref.save(out_char / "stretch.png")
-        else:
-            aligned = place_stretch_aligned(cleaned, neutral_final)
-            aligned.save(out_char / "stretch.png")
-        print(f"[OK] {char_id}/stretch.png (from stretch_raw)")
+    for st_name in ("stretch", "stretch_1", "stretch_3"):
+        st_path = raw_char / f"{st_name}_raw.png"
+        if st_path.exists():
+            cleaned = remove_chroma_green(Image.open(st_path))
+            # 优先尝试与 neutral 完全同比例对齐；若高举双臂超出画布顶部再自适应缩放
+            aligned_ref = place_using_reference_transform(cleaned, ref_bbox, ref_src_size)
+            sx0, sy0, sx1, sy1 = find_bbox(aligned_ref)
+            if sy0 >= 8:
+                aligned_ref.save(out_char / f"{st_name}.png")
+            else:
+                aligned = place_stretch_aligned(cleaned, neutral_final)
+                aligned.save(out_char / f"{st_name}.png")
+            print(f"[OK] {char_id}/{st_name}.png (from {st_name}_raw)")
+
+    wall_path = raw_char / "wall_peek_raw.png"
+    if wall_path.exists():
+        cleaned = remove_chroma_green(Image.open(wall_path))
+        wx0, wy0, wx1, wy1 = find_bbox(cleaned)
+        cropped = cleaned.crop((wx0, wy0, wx1, wy1))
+        fg_w, fg_h = cropped.size
+        scale = min((CANVAS_SIZE * 0.94) / max(1, fg_w), (CANVAS_SIZE * 0.88) / max(1, fg_h))
+        nw = max(1, int(round(fg_w * scale)))
+        nh = max(1, int(round(fg_h * scale)))
+        resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
+        wall_canvas = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (0, 0, 0, 0))
+        # 主体右边界严格贴齐 x = 512（左侧屏边渲染时可直接水平镜像贴齐 x = 0）
+        wall_canvas.alpha_composite(resized, (CANVAS_SIZE - nw, (CANVAS_SIZE - nh) // 2))
+        wall_canvas.save(out_char / "wall_peek.png")
+        print(f"[OK] {char_id}/wall_peek.png bbox=({CANVAS_SIZE - nw},{(CANVAS_SIZE - nh) // 2},{CANVAS_SIZE},{(CANVAS_SIZE - nh) // 2 + nh})")
 
     lifted_path = raw_char / "lifted_raw.png"
     if lifted_path.exists():
@@ -741,6 +758,16 @@ def synthesize_armless_sprites():
         wave_arr = _remove_side_arm(blink_arr, char_id, "right")
         Image.fromarray(wave_arr, mode="RGBA").save(OUT_DIR / char_id / "wave.png")
         print(f"[OK] {char_id}/wave.png (synthesized)")
+
+        # 导出双侧去垂臂坐姿底图（方案 B+C：由前景一体双臂直接从肩部跨过桌沿衔接）
+        for expr_name in ("neutral", "blink", "yawn", "daze"):
+            expr_path = OUT_DIR / char_id / f"{expr_name}.png"
+            if expr_path.exists():
+                expr_arr = np.array(Image.open(expr_path).convert("RGBA"))
+                no_right = _remove_side_arm(expr_arr, char_id, "right")
+                armless_expr = _remove_side_arm(no_right, char_id, "left")
+                Image.fromarray(armless_expr, mode="RGBA").save(OUT_DIR / char_id / f"{expr_name}_armless.png")
+                print(f"[OK] {char_id}/{expr_name}_armless.png")
 
         stretch_raw_path = RAW_DIR / char_id / "stretch_raw.png"
         if not stretch_raw_path.exists():

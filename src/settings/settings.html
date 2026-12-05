@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: tapmate-custom:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>TapMate 设置与宠物工坊</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">🐾</div>
+        <div>
+          <div class="brand-title">TapMate</div>
+          <div class="brand-sub">设置与宠物工坊 v2.0</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="general">🎛️ 常规与互动</button>
+        <button class="nav-item" data-tab="studio">🎨 宠物工坊</button>
+        <button class="nav-item" data-tab="ai">🤖 AI 生图配置</button>
+      </nav>
+
+      <div class="sidebar-tip">
+        <div class="tip-title">使用小贴士</div>
+        <p>本地极速模式无需任何 API Key，上传角色图后 1 秒即可自动抠图并配齐可爱双手！</p>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- Tab 1: 常规与互动 -->
+      <section class="tab-panel active" id="tab-general">
+        <header class="panel-header">
+          <h1>常规与互动设置</h1>
+          <p>调整桌宠窗口行为、开启或关闭创意交互彩蛋，或即时预览各种可爱动作。</p>
+        </header>
+
+        <div class="card">
+          <h2>系统与窗口</h2>
+          <div class="form-grid">
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">开机自动启动</div>
+                <div class="label-desc">随 Windows 登录自动启动 TapMate</div>
+              </div>
+              <input type="checkbox" id="opt-autoLaunch" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">窗口始终置顶</div>
+                <div class="label-desc">让桌面宠物始终陪伴在其他应用窗口前方</div>
+              </div>
+              <input type="checkbox" id="opt-alwaysOnTop" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">锁定鼠标穿透</div>
+                <div class="label-desc">开启后鼠标将完全穿透桌宠，不影响下方工作操作</div>
+              </div>
+              <input type="checkbox" id="opt-clickThrough" />
+            </label>
+
+            <div class="field-row">
+              <div>
+                <div class="label-title">桌宠显示大小</div>
+                <div class="label-desc">实时缩放桌面宠物窗口比例</div>
+              </div>
+              <select id="opt-scale" class="select-input">
+                <option value="0.75">75%（迷你）</option>
+                <option value="1">100%（标准）</option>
+                <option value="1.25">125%（较大）</option>
+                <option value="1.5">150%（超大）</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>5 组创意互动开关</h2>
+          <div class="form-grid">
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">狂暴打字与高速滚轮</div>
+                <div class="label-desc">手速飙升冒出燃魂小火苗/音符，狂滚滚轮出现晕头螺旋眼</div>
+              </div>
+              <input type="checkbox" id="feat-hyperTyping" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">按键小彩蛋（Backspace / Enter）</div>
+                <div class="label-desc">连续删字会小声吐槽“写错啦~”，按下回车为你欢呼鼓励</div>
+              </div>
+              <input type="checkbox" id="feat-keyEasterEggs" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">戳脸蛋与眼神轻追随</div>
+                <div class="label-desc">点击头顶摸摸头、戳中脸颊会鼓腮害羞，目光轻轻跟着鼠标</div>
+              </div>
+              <input type="checkbox" id="feat-pokeAndLook" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">投喂小零食互动</div>
+                <div class="label-desc">从右键菜单投喂小鱼干/星星糖，边嚼边掉金色面包屑</div>
+              </div>
+              <input type="checkbox" id="feat-feeding" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">久坐喝水护眼提醒</div>
+                <div class="label-desc">连续活跃 45 分钟或整点高举可爱木牌提醒喝水伸懒腰</div>
+              </div>
+              <input type="checkbox" id="feat-breakReminder" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">搭档串门探头 &amp; 深夜睡帽</div>
+                <div class="label-desc">发呆时另一位伙伴悄悄探头路过，23:00–05:00 自动戴上可爱睡帽</div>
+              </div>
+              <input type="checkbox" id="feat-visitorAndNightCap" />
+            </label>
+
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">强制预览深夜睡帽</div>
+                <div class="label-desc">白天也能立即预览睡帽效果，测试完毕后可随时关闭</div>
+              </div>
+              <input type="checkbox" id="feat-forceNightCap" />
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>即时动作测试</h2>
+          <div class="btn-group">
+            <button class="btn secondary" data-preview="pat">摸摸头</button>
+            <button class="btn secondary" data-preview="poke">戳脸蛋</button>
+            <button class="btn secondary" data-preview="feed">投喂小零食</button>
+            <button class="btn secondary" data-preview="STRETCH">伸懒腰</button>
+            <button class="btn secondary" data-preview="visitor">搭档串门</button>
+            <button class="btn secondary" data-preview="remind">喝水提醒牌</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: 宠物工坊 -->
+      <section class="tab-panel" id="tab-studio">
+        <header class="panel-header">
+          <h1>宠物工坊 · 自定义宠物生成</h1>
+          <p>上传任意二次元或卡通人物图片，自动抠图并生成配套Q版手部与交互动作。</p>
+        </header>
+
+        <div class="card">
+          <h2>当前宠物库（点击切换值班）</h2>
+          <div id="pet-roster" class="roster-grid"></div>
+        </div>
+
+        <div class="card">
+          <h2>创作新宠物</h2>
+          <div class="studio-layout">
+            <div class="upload-column">
+              <div id="drop-zone" class="drop-zone">
+                <img id="ref-preview" class="ref-preview hidden" alt="参考图预览" />
+                <div id="drop-placeholder" class="drop-placeholder">
+                  <div class="upload-icon">🖼️</div>
+                  <div class="upload-title">拖拽图片到此处，或点击选择</div>
+                  <div class="upload-sub">支持 PNG / JPG / WebP，纯色或透明底效果最佳</div>
+                </div>
+              </div>
+              <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+              <div class="upload-actions">
+                <button id="btn-pick-file" class="btn secondary">选择本地图片...</button>
+                <span id="ref-file-label" class="file-label">尚未选择图片</span>
+              </div>
+            </div>
+
+            <div class="studio-form">
+              <div class="input-group">
+                <label>宠物名称</label>
+                <input type="text" id="char-name" class="text-input" placeholder="例如：草莓兔 / 橘猫酱" maxlength="20" />
+              </div>
+
+              <div class="input-group">
+                <label>登场问候语</label>
+                <input type="text" id="char-greeting" class="text-input" placeholder="今天也要一起加油哦~" maxlength="48" />
+              </div>
+
+              <div class="color-row">
+                <div class="input-group">
+                  <label>主视觉主题色</label>
+                  <input type="color" id="char-primary-color" value="#38BDF8" />
+                </div>
+                <div class="input-group">
+                  <label>服饰/袖口深色</label>
+                  <input type="color" id="char-sleeve-color" value="#30385F" />
+                </div>
+                <div class="input-group">
+                  <label>蝴蝶结/装饰点缀</label>
+                  <input type="color" id="char-bow-color" value="#F472B6" />
+                </div>
+              </div>
+
+              <div class="input-group">
+                <label>生成方式</label>
+                <div class="mode-switch">
+                  <label class="mode-card">
+                    <input type="radio" name="gen-mode" value="local" checked />
+                    <div>
+                      <div class="mode-title">⚡ 本地极速生成（推荐）</div>
+                      <div class="mode-desc">离线 1 秒自动去背景 + 主题色Q版双手生成</div>
+                    </div>
+                  </label>
+                  <label class="mode-card">
+                    <input type="radio" name="gen-mode" value="ai" />
+                    <div>
+                      <div class="mode-title">✨ AI API 精绘</div>
+                      <div class="mode-desc">调用自定义生图 API 绘制全套多动作原画</div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div class="studio-buttons">
+                <button id="btn-generate" class="btn primary">🎨 一键生成并保存宠物</button>
+              </div>
+
+              <div id="progress-box" class="progress-box hidden">
+                <div id="progress-text" class="progress-text">正在准备...</div>
+                <div class="progress-track">
+                  <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="generated-preview-section" class="generated-section hidden">
+            <h3>生成成品透明预览</h3>
+            <div class="preview-strip">
+              <div class="preview-tile">
+                <div class="checkerboard"><img id="gen-prev-neutral" alt="坐姿" /></div>
+                <span>乖巧坐姿</span>
+              </div>
+              <div class="preview-tile">
+                <div class="checkerboard"><img id="gen-prev-hand" alt="手部" /></div>
+                <span>配套Q版手部</span>
+              </div>
+              <div class="preview-tile">
+                <div class="checkerboard"><img id="gen-prev-wall" alt="探头" /></div>
+                <span>挂壁探头</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: AI 生图配置 -->
+      <section class="tab-panel" id="tab-ai">
+        <header class="panel-header">
+          <h1>AI 生图配置（可选）</h1>
+          <p>仅当你希望在「宠物工坊」使用 AI 精绘重绘全套多动作立绘时填写。凭据仅安全保存在本机用户配置中。</p>
+        </header>
+
+        <div class="card">
+          <div class="form-stack">
+            <div class="input-group">
+              <label>接口服务商</label>
+              <select id="ai-provider" class="select-input">
+                <option value="gemini">Google Gemini（原生图像生成 / 编辑）</option>
+                <option value="openai">OpenAI 兼容接口（/images/edits）</option>
+              </select>
+            </div>
+
+            <div class="input-group">
+              <label>自定义 API Endpoint（留空则使用官方默认地址）</label>
+              <input type="text" id="ai-endpoint" class="text-input" placeholder="例如 https://generativelanguage.googleapis.com 或 https://api.openai.com/v1" />
+            </div>
+
+            <div class="input-group">
+              <label>模型名称</label>
+              <input type="text" id="ai-model" class="text-input" placeholder="Gemini 默认 gemini-2.5-flash-image，OpenAI 默认 gpt-image-1" />
+            </div>
+
+            <div class="input-group">
+              <label>API Key</label>
+              <div class="key-row">
+                <input type="password" id="ai-apikey" class="text-input" placeholder="输入你的 API Key（仅本地保存）" />
+                <button id="btn-toggle-key" type="button" class="btn secondary">显示</button>
+              </div>
+            </div>
+
+            <div>
+              <button id="btn-save-ai" class="btn primary">保存 AI 配置</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="settings.js"></script>
+</body>
+</html>
