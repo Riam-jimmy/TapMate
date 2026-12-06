@@ -345,7 +345,7 @@ function renderFullArms(ctx, {
 
     const wheelY = wheelImpulse * 1.1;
     const wheelRot = wheelImpulse * 1.4;
-    const baseScale = mouseCfg.scale * uiRatio;
+    const baseScale = mouseCfg.scale;
     drawSpriteTransform(ctx, mouseImg, {
       destX: mouseCfg.destX + shDx + mdx * 0.28,
       destY: mouseCfg.destY + shDy + mdy * 0.25 + (isPressed ? 1.0 : 0) + wheelY,
@@ -369,7 +369,7 @@ function renderFullArms(ctx, {
     const shadow = hoverCfg.shadow;
     drawArmContactShadow(ctx, shadow.cx, shadow.cy, shadow.rx, shadow.ry, shadow.deg);
 
-    const baseScale = hoverCfg.scale * uiRatio;
+    const baseScale = hoverCfg.scale;
     drawSpriteTransform(ctx, sprites.armTypeHover, {
       destX: hoverCfg.destX + shDx,
       destY: hoverCfg.destY + shDy + dozeDrop,
@@ -401,7 +401,7 @@ function renderFullArms(ctx, {
       shadow.deg
     );
 
-    const baseScale = tapCfg.scale * uiRatio;
+    const baseScale = tapCfg.scale;
     drawSpriteTransform(ctx, sprites.armTypeTap, {
       destX: tapCfg.destX + shDx + zoneDx * 2.8,
       destY: tapCfg.destY + shDy + zoneDy * 1.6 + liftY + pulse * 2.4 * energy,

@@ -106,8 +106,66 @@
     }
   };
 
+  const DESK_TOP_Y = 253;
+
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
+  }
+
+  function buildCustomAnchors({
+    bodyOffsetY = 0,
+    bodyScale = 1,
+    leftArmDx = 0,
+    leftArmDy = 0,
+    leftArmScale = 1,
+    rightArmDx = 0,
+    rightArmDy = 0,
+    rightArmScale = 1
+  } = {}) {
+    const bScale = clamp(Number(bodyScale) || 1, 0.70, 1.40);
+    const bOffY = clamp(Number(bodyOffsetY) || 0, -60, 60);
+    const bodyWidth = Math.round(256 * bScale);
+    const bodyHeight = Math.round(256 * bScale);
+    const bodyBottomY = Math.round(202 + bOffY + bodyHeight * 0.5);
+
+    const lDx = clamp(Number(leftArmDx) || 0, -30, 30);
+    const lDy = clamp(Number(leftArmDy) || 0, -25, 25);
+    const lScale = clamp(Number(leftArmScale) || 1, 0.70, 1.30);
+
+    const rDx = clamp(Number(rightArmDx) || 0, -30, 30);
+    const rDy = clamp(Number(rightArmDy) || 0, -25, 25);
+    const rScale = clamp(Number(rightArmScale) || 1, 0.70, 1.30);
+
+    return {
+      bodyCenterX: 210,
+      bodyBottomY,
+      bodyWidth,
+      bodyHeight,
+      fullArms: {
+        mouse: {
+          ...BASE_FULL_ARMS.mouse,
+          destX: Number((BASE_FULL_ARMS.mouse.destX + lDx).toFixed(2)),
+          destY: Number((BASE_FULL_ARMS.mouse.destY + lDy).toFixed(2)),
+          scale: Number((BASE_FULL_ARMS.mouse.scale * lScale).toFixed(4)),
+          shadow: { ...BASE_FULL_ARMS.mouse.shadow },
+          rippleCenter: { ...BASE_FULL_ARMS.mouse.rippleCenter }
+        },
+        typeHover: {
+          ...BASE_FULL_ARMS.typeHover,
+          destX: Number((BASE_FULL_ARMS.typeHover.destX + rDx).toFixed(2)),
+          destY: Number((BASE_FULL_ARMS.typeHover.destY + rDy).toFixed(2)),
+          scale: Number((BASE_FULL_ARMS.typeHover.scale * rScale).toFixed(4)),
+          shadow: { ...BASE_FULL_ARMS.typeHover.shadow }
+        },
+        typeTap: {
+          ...BASE_FULL_ARMS.typeTap,
+          destX: Number((BASE_FULL_ARMS.typeTap.destX + rDx).toFixed(2)),
+          destY: Number((BASE_FULL_ARMS.typeTap.destY + rDy).toFixed(2)),
+          scale: Number((BASE_FULL_ARMS.typeTap.scale * rScale).toFixed(4)),
+          shadow: { ...BASE_FULL_ARMS.typeTap.shadow }
+        }
+      }
+    };
   }
 
   function buildCustomFullArms({ armScale = 1, shoulderDx = 0, shoulderDy = 0 } = {}) {
@@ -115,28 +173,211 @@
     const dx = clamp(Number(shoulderDx) || 0, -18, 18);
     const dy = clamp(Number(shoulderDy) || 0, -18, 18);
 
+    return buildCustomAnchors({
+      leftArmDx: -dx,
+      leftArmDy: dy,
+      leftArmScale: s,
+      rightArmDx: dx,
+      rightArmDy: dy,
+      rightArmScale: s
+    }).fullArms;
+  }
+
+  /**
+   * 从 512x512 RGBA 图像缓冲区统计主体有效像素与逐行水平边界，供工坊实时可用性检测使用
+   */
+  function extractBodyMetrics(rgba, w, h, alphaThresh = 20) {
+    let opaquePixels = 0;
+    let borderPixels = 0;
+    let borderOpaquePixels = 0;
+    let minX = w;
+    let minY = h;
+    let maxX = -1;
+    let maxY = -1;
+
+    const rowOpaqueCounts = new Int32Array(h);
+    const rowMinX = new Int32Array(h);
+    const rowMaxX = new Int32Array(h);
+
+    for (let y = 0; y < h; y++) {
+      const rowOff = y * w * 4;
+      let rCount = 0;
+      let rMin = w;
+      let rMax = -1;
+      for (let x = 0; x < w; x++) {
+        const isBorder = x < 2 || y < 2 || x >= w - 2 || y >= h - 2;
+        if (isBorder) borderPixels += 1;
+
+        if (rgba[rowOff + x * 4 + 3] > alphaThresh) {
+          opaquePixels += 1;
+          if (isBorder) borderOpaquePixels += 1;
+          rCount += 1;
+          if (x < rMin) rMin = x;
+          if (x > rMax) rMax = x;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      rowOpaqueCounts[y] = rCount;
+      rowMinX[y] = rMin;
+      rowMaxX[y] = rMax;
+    }
+
+    const bbox = maxX < minX || maxY < minY
+      ? { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }
+      : { left: minX, top: minY, right: maxX, bottom: maxY, width: maxX - minX + 1, height: maxY - minY + 1 };
+
     return {
-      mouse: {
-        ...BASE_FULL_ARMS.mouse,
-        destX: Number((BASE_FULL_ARMS.mouse.destX - dx).toFixed(2)),
-        destY: Number((BASE_FULL_ARMS.mouse.destY + dy).toFixed(2)),
-        scale: Number((BASE_FULL_ARMS.mouse.scale * s).toFixed(4)),
-        shadow: { ...BASE_FULL_ARMS.mouse.shadow },
-        rippleCenter: { ...BASE_FULL_ARMS.mouse.rippleCenter }
-      },
-      typeHover: {
-        ...BASE_FULL_ARMS.typeHover,
-        destX: Number((BASE_FULL_ARMS.typeHover.destX + dx).toFixed(2)),
-        destY: Number((BASE_FULL_ARMS.typeHover.destY + dy).toFixed(2)),
-        scale: Number((BASE_FULL_ARMS.typeHover.scale * s).toFixed(4)),
-        shadow: { ...BASE_FULL_ARMS.typeHover.shadow }
-      },
-      typeTap: {
-        ...BASE_FULL_ARMS.typeTap,
-        destX: Number((BASE_FULL_ARMS.typeTap.destX + dx).toFixed(2)),
-        destY: Number((BASE_FULL_ARMS.typeTap.destY + dy).toFixed(2)),
-        scale: Number((BASE_FULL_ARMS.typeTap.scale * s).toFixed(4)),
-        shadow: { ...BASE_FULL_ARMS.typeTap.shadow }
+      width: w,
+      height: h,
+      opaquePixels,
+      opaqueRatio: opaquePixels / Math.max(1, w * h),
+      borderOpaqueRatio: borderOpaquePixels / Math.max(1, borderPixels),
+      bbox,
+      rowOpaqueCounts,
+      rowMinX,
+      rowMaxX
+    };
+  }
+
+  function recommendBodyTransform(metrics) {
+    if (!metrics || metrics.opaquePixels < 10 || metrics.bbox.height <= 0) {
+      return { bodyOffsetY: 0, bodyScale: 1 };
+    }
+    const { bbox, height } = metrics;
+    const aspectRatio = bbox.height / Math.max(1, bbox.width);
+    const effBoxH = aspectRatio > 1.38 ? bbox.height * 0.65 : bbox.height;
+    const effRatioH = effBoxH / height;
+
+    const rawScale = 180 / Math.max(24, effRatioH * 256);
+    const bodyScale = Number(clamp(rawScale, 0.70, 1.40).toFixed(2));
+
+    const topRatio = bbox.top / height;
+    const effBottomRatio = (bbox.top + effBoxH) / height;
+    const midRatio = (topRatio + effBottomRatio) * 0.5;
+    const rawOffsetY = 176 - 202 - (midRatio - 0.5) * 256 * bodyScale;
+    const bodyOffsetY = Math.round(clamp(rawOffsetY, -60, 60));
+
+    return { bodyOffsetY, bodyScale };
+  }
+
+  /**
+   * 评估当前主体图在 420x380 桌宠画布下的可用性（检测只剩头、全身过小、去背失败、悬空等问题）
+   */
+  function analyzeBodySuitability(metrics, { bodyOffsetY = 0, bodyScale = 1 } = {}) {
+    if (!metrics || metrics.opaquePixels < 10 || metrics.opaqueRatio < 0.01) {
+      return {
+        level: 'error',
+        canAutoFit: false,
+        recommended: { bodyOffsetY: 0, bodyScale: 1 },
+        issues: [{ code: 'EMPTY_IMAGE', level: 'error', message: '未检测到有效人物像素（空白图片），请重新上传或生成。', autoFixable: false }],
+        stats: { aboveDeskRatio: 0, occludedRatio: 0, visHeightAboveDesk: 0, shoulderWidthPx: 0, aspectRatio: 0 }
+      };
+    }
+
+    if (metrics.borderOpaqueRatio > 0.78 && metrics.opaqueRatio > 0.82) {
+      return {
+        level: 'error',
+        canAutoFit: false,
+        recommended: { bodyOffsetY: 0, bodyScale: 1 },
+        issues: [{ code: 'BG_NOT_REMOVED', level: 'error', message: '背景未抠干净（四周保留大面积不透明底色），放进桌宠会遮挡屏幕，请换纯色/绿幕/透明底图或重生成。', autoFixable: false }],
+        stats: { aboveDeskRatio: 0, occludedRatio: 0, visHeightAboveDesk: 0, shoulderWidthPx: 0, aspectRatio: metrics.bbox.height / Math.max(1, metrics.bbox.width) }
+      };
+    }
+
+    const anchors = buildCustomAnchors({ bodyOffsetY, bodyScale });
+    const drawTop = anchors.bodyBottomY - anchors.bodyHeight;
+    const scaleX = anchors.bodyWidth / metrics.width;
+    const scaleY = anchors.bodyHeight / metrics.height;
+
+    let aboveDeskPixels = 0;
+    let visTopY = 9999;
+    let visBottomY = -9999;
+    let shoulderSpanSum = 0;
+    let shoulderSpanRows = 0;
+
+    for (let y = 0; y < metrics.height; y++) {
+      const cnt = metrics.rowOpaqueCounts[y];
+      if (cnt <= 0) continue;
+      const canvasY = drawTop + (y + 0.5) * scaleY;
+      if (canvasY < visTopY) visTopY = canvasY;
+      if (canvasY > visBottomY) visBottomY = canvasY;
+      if (canvasY <= DESK_TOP_Y) {
+        aboveDeskPixels += cnt;
+      }
+      if (canvasY >= 216 && canvasY <= 252 && metrics.rowMaxX[y] >= metrics.rowMinX[y]) {
+        shoulderSpanSum += (metrics.rowMaxX[y] - metrics.rowMinX[y] + 1) * scaleX;
+        shoulderSpanRows += 1;
+      }
+    }
+
+    const aboveDeskRatio = aboveDeskPixels / Math.max(1, metrics.opaquePixels);
+    const occludedRatio = 1 - aboveDeskRatio;
+    const visHeightAboveDesk = visTopY < DESK_TOP_Y ? Math.min(visBottomY, DESK_TOP_Y) - visTopY : 0;
+    const shoulderWidthPx = shoulderSpanRows > 0 ? shoulderSpanSum / shoulderSpanRows : 0;
+    const aspectRatio = metrics.bbox.height / Math.max(1, metrics.bbox.width);
+    const recommended = recommendBodyTransform(metrics);
+
+    const issues = [];
+    const buried = aboveDeskRatio < 0.22 || visHeightAboveDesk < 55;
+    if (buried) {
+      issues.push({
+        code: 'BURIED_BEHIND_DESK',
+        level: 'error',
+        message: '人物位置过低，几乎只剩头顶或完全被桌子挡住！请点击「一键自动适配」或手动调高「主体上下偏移」与「主体缩放」。',
+        autoFixable: true
+      });
+    } else if (aboveDeskRatio < 0.48 || (aspectRatio > 1.38 && aboveDeskRatio < 0.65) || shoulderWidthPx < 34) {
+      issues.push({
+        code: 'ONLY_HEAD_OR_FULLBODY',
+        level: 'warn',
+        message: aspectRatio > 1.38
+          ? '检测到疑似全身或长竖构图，桌面遮挡较多可能显得肩膀太窄/只剩头；建议点击「一键自动适配」放大并上提上半身。'
+          : '桌面上方露出比例偏少或肩部偏窄，可能像“只露出一个头”；建议适当上移或放大主体。',
+        autoFixable: true
+      });
+    }
+
+    if (visBottomY < 246) {
+      issues.push({
+        code: 'FLOATING_ABOVE_DESK',
+        level: 'warn',
+        message: '人物底部未触及桌面顶沿，看起来会悬空漂浮；建议往下拉低「主体上下偏移」贴住桌面。',
+        autoFixable: true
+      });
+    }
+
+    if (aspectRatio < 0.62 || (metrics.bbox.height / metrics.height) < 0.28) {
+      issues.push({
+        code: 'TOO_WIDE_OR_SMALL',
+        level: 'warn',
+        message: '人物主体有效占比偏小或构图过宽，建议裁切单人近景后再上传以获得最佳清晰度。',
+        autoFixable: false
+      });
+    }
+
+    const level = issues.some((i) => i.level === 'error')
+      ? 'error'
+      : issues.length > 0
+        ? 'warn'
+        : 'ok';
+
+    const diffRec = Math.abs(recommended.bodyOffsetY - bodyOffsetY) >= 2 || Math.abs(recommended.bodyScale - bodyScale) >= 0.03;
+    const canAutoFit = issues.some((i) => i.autoFixable) && (diffRec || level !== 'ok');
+
+    return {
+      level,
+      canAutoFit,
+      recommended,
+      issues,
+      stats: {
+        aboveDeskRatio: Number(aboveDeskRatio.toFixed(2)),
+        occludedRatio: Number(occludedRatio.toFixed(2)),
+        visHeightAboveDesk: Math.round(visHeightAboveDesk),
+        shoulderWidthPx: Math.round(shoulderWidthPx),
+        aspectRatio: Number(aspectRatio.toFixed(2))
       }
     };
   }
@@ -328,6 +569,7 @@
     typeHoverImg = null,
     typeTapImg = null,
     theme = {},
+    bodyAnchors = null,
     fullArms = BASE_FULL_ARMS,
     previewMode = 'idle',
     time = 0
@@ -349,10 +591,15 @@
     const isClicking = previewMode === 'clicking';
     const breathY = Math.sin(time * 2.6) * 1.8;
 
+    const bCx = bodyAnchors?.bodyCenterX ?? 210;
+    const bBottom = bodyAnchors?.bodyBottomY ?? 330;
+    const bW = bodyAnchors?.bodyWidth ?? 256;
+    const bH = bodyAnchors?.bodyHeight ?? 256;
+
     ctx.save();
     ctx.clearRect(0, 0, 420, 380);
 
-    // L1: 坐姿主体（沿桌面底弧裁剪下摆）
+    // L1: 坐姿主体（沿桌面底弧裁剪下摆，坐标与实机 _drawCharacterInstance 1:1 一致）
     if (bodyImg) {
       ctx.save();
       ctx.beginPath();
@@ -362,7 +609,7 @@
       ctx.quadraticCurveTo(210, 294, 0, 312);
       ctx.closePath();
       ctx.clip();
-      ctx.drawImage(bodyImg, 82, 74 + breathY, 256, 256);
+      ctx.drawImage(bodyImg, bCx - bW * 0.5, bBottom - bH + breathY, bW, bH);
       ctx.restore();
     }
 
@@ -509,7 +756,11 @@
   const api = {
     SLOT_DEFINITIONS,
     BASE_FULL_ARMS,
+    buildCustomAnchors,
     buildCustomFullArms,
+    extractBodyMetrics,
+    recommendBodyTransform,
+    analyzeBodySuitability,
     deriveMouseClickBuffer,
     deriveMouseClickDataUrl,
     mirrorImageDataUrl,

@@ -42,3 +42,16 @@
 
 ### 2.2 自动化构建工作流 (`.github/workflows/release.yml`)
 - 监听 `v*` 标签推送及手动触发（`workflow_dispatch`），在 `windows-latest` 上自动执行 `npm test` → `npm run build:hook` → `npx electron-builder --win nsis portable`，并将 `TapMate-Setup-*.exe` 与 `TapMate-*-portable.exe` 上传至对应 GitHub Release，与客户端内置更新器无缝闭环。
+
+---
+
+## 3. v2.2.1 主体可用性体检与分部件精细微调
+
+1. **主体独立微调与持久化**：
+   - 新增「主体上下偏移 (`-60..+60px`)」与「主体大小缩放 (`70%..140%`)」，持久化至 `manifest.json` 的 `anchors.bodyBottomY`、`anchors.bodyWidth`、`anchors.bodyHeight`。
+   - `arm-renderer.js` 中 `renderFullArms` 直接使用 `mouseCfg.scale` / `hoverCfg.scale` / `tapCfg.scale`（不再乘以主体 `bodyWidth / 256` 比例），保证缩放或抬高主体时不会连带放大或缩小左右整臂。
+2. **左右手臂独立微调**：
+   - 拆分为 **左臂（鼠标手）** `leftArmDx` (`-30..+30`)、`leftArmDy` (`-25..+25`)、`leftArmScale` (`70%..130%`) 与 **右臂（键盘手）** `rightArmDx` (`-30..+30`)、`rightArmDy` (`-25..+25`)、`rightArmScale` (`70%..130%`)，工坊实时预览与实机渲染 1:1 完全一致。
+3. **主体图片智能体检与一键自动适配**：
+   - 基于 `512 × 512` 去背结果实时检测空图 (`EMPTY_IMAGE`)、背景未抠净 (`BG_NOT_REMOVED`)、被桌面严重遮挡只剩头 (`BURIED_BEHIND_DESK` / `ONLY_HEAD_OR_FULLBODY`)、悬空未贴桌 (`FLOATING_ABOVE_DESK`) 与超宽/过小构图 (`TOO_WIDE_OR_SMALL`)。
+   - 当检测存在桌沿遮挡、全身比例偏低或悬空问题时，提供 **「✨ 一键自动适配」** 按角色轮廓自动计算最佳 `bodyOffsetY` 与 `bodyScale`；遇到严重不可用图（背景未去背、空图、严重被桌面吞没未修正）时阻止直接创建。

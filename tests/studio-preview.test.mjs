@@ -6,7 +6,10 @@ const require = createRequire(import.meta.url);
 const {
   SLOT_DEFINITIONS,
   BASE_FULL_ARMS,
+  buildCustomAnchors,
   buildCustomFullArms,
+  extractBodyMetrics,
+  analyzeBodySuitability,
   deriveMouseClickBuffer,
   renderStudioPreviewFrame
 } = require('../src/settings/studio-preview.js');
@@ -120,4 +123,86 @@ test('renderStudioPreviewFrame 在无 DOM 环境下可稳定渲染待机/打字/
 
   renderStudioPreviewFrame(ctx, { ...assets, previewMode: 'clicking' });
   assert.deepEqual(calls.splice(0), ['body', 'mouseClick', 'typeHover']);
+});
+
+test('buildCustomAnchors 支持主体上下/缩放及左右手臂独立位置与大小调节', () => {
+  const custom = buildCustomAnchors({
+    bodyOffsetY: -20,
+    bodyScale: 1.2,
+    leftArmDx: -8,
+    leftArmDy: 6,
+    leftArmScale: 0.9,
+    rightArmDx: 10,
+    rightArmDy: -5,
+    rightArmScale: 1.15
+  });
+  assert.equal(custom.bodyWidth, Math.round(256 * 1.2));
+  assert.equal(custom.bodyHeight, Math.round(256 * 1.2));
+  assert.equal(custom.bodyBottomY, Math.round(202 - 20 + custom.bodyHeight * 0.5));
+  assert.equal(custom.fullArms.mouse.destX, BASE_FULL_ARMS.mouse.destX - 8);
+  assert.equal(custom.fullArms.mouse.destY, BASE_FULL_ARMS.mouse.destY + 6);
+  assert.equal(custom.fullArms.typeHover.destX, BASE_FULL_ARMS.typeHover.destX + 10);
+  assert.equal(custom.fullArms.typeHover.destY, BASE_FULL_ARMS.typeHover.destY - 5);
+  assert.equal(custom.fullArms.typeTap.destX, BASE_FULL_ARMS.typeTap.destX + 10);
+  assert.notEqual(custom.fullArms.mouse.scale, custom.fullArms.typeTap.scale);
+});
+
+test('extractBodyMetrics 与 analyzeBodySuitability 准确识别良好/未去背/被桌挡住/悬空主体图', () => {
+  const mkBuf = (w, h, pred) => {
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (pred(x, y)) {
+          const i = (y * w + x) * 4;
+          buf[i] = 120;
+          buf[i + 1] = 160;
+          buf[i + 2] = 240;
+          buf[i + 3] = 255;
+        }
+      }
+    }
+    return buf;
+  };
+
+  // 1. 健康的半身坐姿 Q 版图 (y=40..440, x=110..400 in 512x512)
+  const healthy = extractBodyMetrics(
+    mkBuf(512, 512, (x, y) => x >= 110 && x <= 400 && y >= 40 && y <= 440),
+    512,
+    512
+  );
+  const resHealthy = analyzeBodySuitability(healthy, { bodyOffsetY: 0, bodyScale: 1 });
+  assert.equal(resHealthy.level, 'ok');
+  assert.equal(resHealthy.issues.length, 0);
+
+  // 2. 四周全是不透明底色的未去背图片
+  const dirtyBg = extractBodyMetrics(mkBuf(512, 512, () => true), 512, 512);
+  const resDirty = analyzeBodySuitability(dirtyBg);
+  assert.equal(resDirty.level, 'error');
+  assert.equal(resDirty.issues[0].code, 'BG_NOT_REMOVED');
+
+  // 3. 位置过低几乎被桌子挡住只剩头的图片 (y=310..505 -> 大部分落在 DESK_TOP_Y=253 以下)
+  const buried = extractBodyMetrics(
+    mkBuf(512, 512, (x, y) => x >= 150 && x <= 360 && y >= 310 && y <= 505),
+    512,
+    512
+  );
+  const resBuried = analyzeBodySuitability(buried, { bodyOffsetY: 0, bodyScale: 1 });
+  assert.equal(resBuried.level, 'error');
+  assert.equal(resBuried.canAutoFit, true);
+  assert.ok(resBuried.issues.some((i) => i.code === 'BURIED_BEHIND_DESK'));
+
+  // 使用一键自动适配推荐参数后，露出高度与可用状态应明显改善
+  const resFixed = analyzeBodySuitability(buried, resBuried.recommended);
+  assert.notEqual(resFixed.level, 'error');
+  assert.ok(resFixed.stats.aboveDeskRatio > resBuried.stats.aboveDeskRatio);
+
+  // 4. 悬空漂浮在桌面之上 (y=10..180)
+  const floating = extractBodyMetrics(
+    mkBuf(512, 512, (x, y) => x >= 130 && x <= 380 && y >= 10 && y <= 180),
+    512,
+    512
+  );
+  const resFloat = analyzeBodySuitability(floating, { bodyOffsetY: 0, bodyScale: 1 });
+  assert.equal(resFloat.level, 'warn');
+  assert.ok(resFloat.issues.some((i) => i.code === 'FLOATING_ABOVE_DESK'));
 });

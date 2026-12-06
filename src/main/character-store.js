@@ -218,6 +218,10 @@ class CharacterStore {
   }
 }
 
+function clampNumber(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
 function sanitizeArmAnchor(src) {
   if (!src || typeof src !== 'object') return null;
   const out = {};
@@ -231,14 +235,31 @@ function sanitizeArmAnchor(src) {
 
 function sanitizeCustomAnchors(anchors) {
   if (!anchors || typeof anchors !== 'object') return null;
-  const full = anchors.fullArms;
-  if (!full || typeof full !== 'object') return null;
-  const cleanFull = {};
-  for (const part of ['mouse', 'typeHover', 'typeTap']) {
-    const cleanPart = sanitizeArmAnchor(full[part]);
-    if (cleanPart) cleanFull[part] = cleanPart;
+  const out = {};
+
+  if (typeof anchors.bodyBottomY === 'number' && Number.isFinite(anchors.bodyBottomY)) {
+    out.bodyBottomY = clampNumber(anchors.bodyBottomY, 180, 520);
   }
-  return Object.keys(cleanFull).length > 0 ? { fullArms: cleanFull } : null;
+  if (typeof anchors.bodyWidth === 'number' && Number.isFinite(anchors.bodyWidth)) {
+    out.bodyWidth = clampNumber(anchors.bodyWidth, 140, 420);
+  }
+  if (typeof anchors.bodyHeight === 'number' && Number.isFinite(anchors.bodyHeight)) {
+    out.bodyHeight = clampNumber(anchors.bodyHeight, 140, 420);
+  }
+
+  const full = anchors.fullArms;
+  if (full && typeof full === 'object') {
+    const cleanFull = {};
+    for (const part of ['mouse', 'typeHover', 'typeTap']) {
+      const cleanPart = sanitizeArmAnchor(full[part]);
+      if (cleanPart) cleanFull[part] = cleanPart;
+    }
+    if (Object.keys(cleanFull).length > 0) {
+      out.fullArms = cleanFull;
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 module.exports = {

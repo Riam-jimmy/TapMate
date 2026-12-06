@@ -315,39 +315,89 @@
           </div>
 
           <div class="live-preview-layout">
-            <div class="live-stage checkerboard">
-              <canvas id="studio-live-canvas" width="420" height="380"></canvas>
+            <div class="live-col">
+              <div class="live-stage checkerboard">
+                <canvas id="studio-live-canvas" width="420" height="380"></canvas>
+              </div>
+              <div id="body-check-banner" class="body-check-banner hidden">
+                <div id="body-check-text" class="body-check-text"></div>
+                <button id="btn-auto-fit-body" type="button" class="btn primary btn-xs hidden">✨ 一键自动适配</button>
+              </div>
             </div>
 
             <div class="tune-panel">
               <div class="tune-head">
-                <strong>肩位与臂长微调（仅作用于当前宠物）</strong>
+                <strong>分部件独立微调（仅作用于当前宠物）</strong>
                 <button id="btn-reset-tune" type="button" class="btn secondary btn-xs">↺ 重置</button>
               </div>
 
-              <label class="slider-row">
-                <div class="slider-label">
-                  <span>手臂大小缩放</span>
-                  <span id="val-arm-scale">100%</span>
-                </div>
-                <input id="tune-arm-scale" type="range" min="0.80" max="1.25" step="0.01" value="1" />
-              </label>
+              <div class="tune-group">
+                <div class="tune-group-title">🧍 主体坐姿</div>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>主体上下偏移</span>
+                    <span id="val-body-y">0 px</span>
+                  </div>
+                  <input id="tune-body-y" type="range" min="-60" max="60" step="1" value="0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>主体大小缩放</span>
+                    <span id="val-body-scale">100%</span>
+                  </div>
+                  <input id="tune-body-scale" type="range" min="0.70" max="1.40" step="0.02" value="1" />
+                </label>
+              </div>
 
-              <label class="slider-row">
-                <div class="slider-label">
-                  <span>肩距左右微调 (X)</span>
-                  <span id="val-shoulder-dx">0 px</span>
-                </div>
-                <input id="tune-shoulder-dx" type="range" min="-15" max="15" step="0.5" value="0" />
-              </label>
+              <div class="tune-group">
+                <div class="tune-group-title">🖱️ 左臂（鼠标手）</div>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>左右位置 (X)</span>
+                    <span id="val-left-dx">0 px</span>
+                  </div>
+                  <input id="tune-left-dx" type="range" min="-30" max="30" step="1" value="0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>上下位置 (Y)</span>
+                    <span id="val-left-dy">0 px</span>
+                  </div>
+                  <input id="tune-left-dy" type="range" min="-25" max="25" step="1" value="0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>左臂缩放</span>
+                    <span id="val-left-scale">100%</span>
+                  </div>
+                  <input id="tune-left-scale" type="range" min="0.70" max="1.30" step="0.01" value="1" />
+                </label>
+              </div>
 
-              <label class="slider-row">
-                <div class="slider-label">
-                  <span>肩高上下微调 (Y)</span>
-                  <span id="val-shoulder-dy">0 px</span>
-                </div>
-                <input id="tune-shoulder-dy" type="range" min="-15" max="15" step="0.5" value="0" />
-              </label>
+              <div class="tune-group">
+                <div class="tune-group-title">⌨️ 右臂（键盘手）</div>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>左右位置 (X)</span>
+                    <span id="val-right-dx">0 px</span>
+                  </div>
+                  <input id="tune-right-dx" type="range" min="-30" max="30" step="1" value="0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>上下位置 (Y)</span>
+                    <span id="val-right-dy">0 px</span>
+                  </div>
+                  <input id="tune-right-dy" type="range" min="-25" max="25" step="1" value="0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>右臂缩放</span>
+                    <span id="val-right-scale">100%</span>
+                  </div>
+                  <input id="tune-right-scale" type="range" min="0.70" max="1.30" step="0.01" value="1" />
+                </label>
+              </div>
 
               <div id="studio-ready-summary" class="ready-summary">核心必填已完成 0/4 项，补齐后即可生成</div>
 

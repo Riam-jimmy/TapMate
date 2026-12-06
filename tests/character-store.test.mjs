@@ -23,6 +23,9 @@ test('CharacterStore 支持自定义角色保存、读取、删除与 manifest �
       greeting: '蹦蹦跳跳来上班！',
       theme: { bowColor: '#F472B6' },
       anchors: {
+        bodyBottomY: 318,
+        bodyWidth: 282,
+        bodyHeight: 282,
         fullArms: {
           mouse: { destX: 168, destY: 240, scale: 0.142 },
           typeHover: { destX: 249, destY: 241, scale: 0.139 },
@@ -46,6 +49,8 @@ test('CharacterStore 支持自定义角色保存、读取、删除与 manifest �
     assert.ok(saved.assets.neutral.startsWith('tapmate-custom://straw_bunny/neutral.png'));
     assert.ok(saved.assets.neutralArmless.startsWith('tapmate-custom://straw_bunny/neutralArmless.png'));
     assert.ok(saved.assets.armMouseIdle.startsWith('tapmate-custom://straw_bunny/armMouseIdle.png'));
+    assert.equal(saved.anchors.bodyBottomY, 318);
+    assert.equal(saved.anchors.bodyWidth, 282);
     assert.equal(saved.anchors.fullArms.mouse.destX, 168);
     assert.ok(fs.existsSync(path.join(tmpDir, 'straw_bunny', 'neutral.png')));
     assert.ok(fs.existsSync(path.join(tmpDir, 'straw_bunny', 'armTypeTap.png')));
@@ -58,6 +63,8 @@ test('CharacterStore 支持自定义角色保存、读取、删除与 manifest �
     assert.ok(list[0].assets.wallPeek);
     assert.ok(list[0].assets.armMouseClick);
     assert.ok(list[0].assets.armTypeHover);
+    assert.equal(list[0].anchors.bodyBottomY, 318);
+    assert.equal(list[0].anchors.bodyHeight, 282);
     assert.equal(list[0].anchors.fullArms.typeTap.scale, 0.142);
 
     assert.equal(reloaded.deleteCustomCharacter('straw_bunny'), true);

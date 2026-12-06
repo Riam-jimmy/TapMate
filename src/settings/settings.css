@@ -887,3 +887,61 @@ input[type="checkbox"] {
 .commit-actions .btn.primary {
   flex: 1;
 }
+
+
+/* v2.2.1 主体体检横幅与分部件微调卡片 */
+.live-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.body-check-banner {
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+}
+
+.body-check-banner.ok {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.body-check-banner.warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.body-check-banner.error {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.body-check-banner .btn {
+  align-self: flex-start;
+}
+
+.tune-group {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tune-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1e293b;
+}

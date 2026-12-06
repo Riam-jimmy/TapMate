@@ -11,12 +11,19 @@
   let selectedRefDataUrl = null;
   let toastTimer = null;
 
-  // 工坊 v2.2 草稿状态
+  // 工坊 v2.2.1 草稿状态
   let studioMode = 'ai'; // 'ai' | 'manual'
   let previewMode = 'idle'; // 'idle' | 'typing' | 'clicking'
-  let armScale = 1.0;
-  let shoulderDx = 0;
-  let shoulderDy = 0;
+  let bodyOffsetY = 0;
+  let bodyScale = 1.0;
+  let leftArmDx = 0;
+  let leftArmDy = 0;
+  let leftArmScale = 1.0;
+  let rightArmDx = 0;
+  let rightArmDy = 0;
+  let rightArmScale = 1.0;
+  let bodyMetrics = null;
+  let lastBodyCheck = null;
   let pendingUploadSlotKey = null;
   let lastPreviewUpdateAt = performance.now();
   let previewTime = 0;
@@ -633,8 +640,54 @@
     if (slotKey === 'armMouseIdle' && StudioPreview) {
       await refreshDerivedClick();
     }
+    if (slotKey === 'neutralArmless' && StudioPreview) {
+      updateBodyMetricsFromImg(imgEl);
+    }
     renderSlotCards();
     updateCommitGate();
+  }
+
+  function updateBodyMetricsFromImg(imgEl) {
+    if (!imgEl || !StudioPreview) {
+      bodyMetrics = null;
+      refreshBodyCheck();
+      return;
+    }
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(imgEl, 0, 0, 512, 512);
+    const data = ctx.getImageData(0, 0, 512, 512).data;
+    bodyMetrics = StudioPreview.extractBodyMetrics(data, 512, 512);
+    refreshBodyCheck();
+  }
+
+  function refreshBodyCheck() {
+    const banner = $('body-check-banner');
+    const textEl = $('body-check-text');
+    const autoBtn = $('btn-auto-fit-body');
+    if (!bodyMetrics || !StudioPreview) {
+      lastBodyCheck = null;
+      banner.classList.add('hidden');
+      banner.classList.remove('ok', 'warn', 'error');
+      autoBtn.classList.add('hidden');
+      return;
+    }
+
+    lastBodyCheck = StudioPreview.analyzeBodySuitability(bodyMetrics, { bodyOffsetY, bodyScale });
+    banner.classList.remove('hidden', 'ok', 'warn', 'error');
+    banner.classList.add(lastBodyCheck.level);
+
+    if (lastBodyCheck.level === 'ok') {
+      const pct = Math.round((lastBodyCheck.stats?.aboveDeskRatio || 0) * 100);
+      textEl.textContent = `✅ 主体构图良好：桌面上方露出约 ${pct}%（高度 ${lastBodyCheck.stats.visHeightAboveDesk}px），贴合桌面与双臂。`;
+      autoBtn.classList.add('hidden');
+    } else {
+      const prefix = lastBodyCheck.level === 'error' ? '❌ 主体图异常：' : '⚠️ 提示：';
+      textEl.textContent = prefix + lastBodyCheck.issues.map((i) => i.message).join(' ');
+      autoBtn.classList.toggle('hidden', !lastBodyCheck.canAutoFit);
+    }
   }
 
   async function refreshDerivedClick() {
@@ -967,6 +1020,10 @@
           if (def.key === 'armMouseIdle') {
             derivedClick = { dataUrl: null, imgEl: null };
           }
+          if (def.key === 'neutralArmless') {
+            bodyMetrics = null;
+            refreshBodyCheck();
+          }
           renderSlotCards();
           updateCommitGate();
         });
@@ -986,12 +1043,19 @@
     const coreDefs = SLOT_DEFINITIONS.filter((s) => s.required);
     const doneCount = coreDefs.filter((s) => Boolean(draftSlots[s.key]?.dataUrl)).length;
     const allReady = doneCount === coreDefs.length && coreDefs.length > 0;
+    const bodyBlocked = lastBodyCheck?.level === 'error';
     const summary = $('studio-ready-summary');
 
-    if (allReady) {
-      summary.textContent = '核心 4 项已全部就绪 ✓ 预览合体满意后即可生成宠物';
+    if (allReady && !bodyBlocked) {
+      summary.textContent = lastBodyCheck?.level === 'warn'
+        ? '核心 4 项已就绪（建议留意上方提示或一键适配），可确认生成宠物'
+        : '核心 4 项已全部就绪且主体体检通过 ✓ 可确认生成宠物';
       summary.classList.add('all-ready');
       $('btn-commit-pet').disabled = false;
+    } else if (allReady && bodyBlocked) {
+      summary.textContent = '主体图未通过体检（被桌面严重遮挡/未去背/空白），请先自动适配或换图后再生成';
+      summary.classList.remove('all-ready');
+      $('btn-commit-pet').disabled = true;
     } else {
       const missingLabels = coreDefs
         .filter((s) => !draftSlots[s.key]?.dataUrl)
@@ -1003,7 +1067,27 @@
     }
   }
 
-  // 实时预览交互 & 微调滑块
+  function syncTuneSlidersToUi() {
+    $('tune-body-y').value = String(bodyOffsetY);
+    $('tune-body-scale').value = String(bodyScale);
+    $('tune-left-dx').value = String(leftArmDx);
+    $('tune-left-dy').value = String(leftArmDy);
+    $('tune-left-scale').value = String(leftArmScale);
+    $('tune-right-dx').value = String(rightArmDx);
+    $('tune-right-dy').value = String(rightArmDy);
+    $('tune-right-scale').value = String(rightArmScale);
+
+    $('val-body-y').textContent = `${bodyOffsetY} px`;
+    $('val-body-scale').textContent = `${Math.round(bodyScale * 100)}%`;
+    $('val-left-dx').textContent = `${leftArmDx} px`;
+    $('val-left-dy').textContent = `${leftArmDy} px`;
+    $('val-left-scale').textContent = `${Math.round(leftArmScale * 100)}%`;
+    $('val-right-dx').textContent = `${rightArmDx} px`;
+    $('val-right-dy').textContent = `${rightArmDy} px`;
+    $('val-right-scale').textContent = `${Math.round(rightArmScale * 100)}%`;
+  }
+
+  // 实时预览交互 & 分部件独立微调滑块
   document.querySelectorAll('.preview-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       previewMode = btn.dataset.studioMode;
@@ -1013,28 +1097,65 @@
     });
   });
 
-  $('tune-arm-scale').addEventListener('input', (e) => {
-    armScale = parseFloat(e.target.value) || 1;
-    $('val-arm-scale').textContent = `${Math.round(armScale * 100)}%`;
+  $('tune-body-y').addEventListener('input', (e) => {
+    bodyOffsetY = parseFloat(e.target.value) || 0;
+    $('val-body-y').textContent = `${bodyOffsetY} px`;
+    refreshBodyCheck();
+    updateCommitGate();
   });
-  $('tune-shoulder-dx').addEventListener('input', (e) => {
-    shoulderDx = parseFloat(e.target.value) || 0;
-    $('val-shoulder-dx').textContent = `${shoulderDx} px`;
+  $('tune-body-scale').addEventListener('input', (e) => {
+    bodyScale = parseFloat(e.target.value) || 1;
+    $('val-body-scale').textContent = `${Math.round(bodyScale * 100)}%`;
+    refreshBodyCheck();
+    updateCommitGate();
   });
-  $('tune-shoulder-dy').addEventListener('input', (e) => {
-    shoulderDy = parseFloat(e.target.value) || 0;
-    $('val-shoulder-dy').textContent = `${shoulderDy} px`;
+  $('tune-left-dx').addEventListener('input', (e) => {
+    leftArmDx = parseFloat(e.target.value) || 0;
+    $('val-left-dx').textContent = `${leftArmDx} px`;
   });
+  $('tune-left-dy').addEventListener('input', (e) => {
+    leftArmDy = parseFloat(e.target.value) || 0;
+    $('val-left-dy').textContent = `${leftArmDy} px`;
+  });
+  $('tune-left-scale').addEventListener('input', (e) => {
+    leftArmScale = parseFloat(e.target.value) || 1;
+    $('val-left-scale').textContent = `${Math.round(leftArmScale * 100)}%`;
+  });
+  $('tune-right-dx').addEventListener('input', (e) => {
+    rightArmDx = parseFloat(e.target.value) || 0;
+    $('val-right-dx').textContent = `${rightArmDx} px`;
+  });
+  $('tune-right-dy').addEventListener('input', (e) => {
+    rightArmDy = parseFloat(e.target.value) || 0;
+    $('val-right-dy').textContent = `${rightArmDy} px`;
+  });
+  $('tune-right-scale').addEventListener('input', (e) => {
+    rightArmScale = parseFloat(e.target.value) || 1;
+    $('val-right-scale').textContent = `${Math.round(rightArmScale * 100)}%`;
+  });
+
+  $('btn-auto-fit-body').addEventListener('click', () => {
+    if (!lastBodyCheck?.recommended) return;
+    bodyOffsetY = lastBodyCheck.recommended.bodyOffsetY;
+    bodyScale = lastBodyCheck.recommended.bodyScale;
+    syncTuneSlidersToUi();
+    refreshBodyCheck();
+    updateCommitGate();
+    showToast(`已自动适配主体（上下 ${bodyOffsetY}px，缩放 ${Math.round(bodyScale * 100)}%）`);
+  });
+
   $('btn-reset-tune').addEventListener('click', () => {
-    armScale = 1.0;
-    shoulderDx = 0;
-    shoulderDy = 0;
-    $('tune-arm-scale').value = '1';
-    $('tune-shoulder-dx').value = '0';
-    $('tune-shoulder-dy').value = '0';
-    $('val-arm-scale').textContent = '100%';
-    $('val-shoulder-dx').textContent = '0 px';
-    $('val-shoulder-dy').textContent = '0 px';
+    bodyOffsetY = 0;
+    bodyScale = 1.0;
+    leftArmDx = 0;
+    leftArmDy = 0;
+    leftArmScale = 1.0;
+    rightArmDx = 0;
+    rightArmDy = 0;
+    rightArmScale = 1.0;
+    syncTuneSlidersToUi();
+    refreshBodyCheck();
+    updateCommitGate();
   });
 
   $('char-primary-color').addEventListener('input', () => {
@@ -1049,7 +1170,16 @@
     const canvas = $('studio-live-canvas');
     if (canvas && StudioPreview) {
       const ctx = canvas.getContext('2d');
-      const fullArms = StudioPreview.buildCustomFullArms({ armScale, shoulderDx, shoulderDy });
+      const customAnchors = StudioPreview.buildCustomAnchors({
+        bodyOffsetY,
+        bodyScale,
+        leftArmDx,
+        leftArmDy,
+        leftArmScale,
+        rightArmDx,
+        rightArmDy,
+        rightArmScale
+      });
       StudioPreview.renderStudioPreviewFrame(ctx, {
         bodyImg: draftSlots.neutralArmless?.imgEl || null,
         mouseIdleImg: draftSlots.armMouseIdle?.imgEl || null,
@@ -1057,7 +1187,8 @@
         typeHoverImg: draftSlots.armTypeHover?.imgEl || null,
         typeTapImg: draftSlots.armTypeTap?.imgEl || null,
         theme: buildThemeFromInputs(),
-        fullArms,
+        bodyAnchors: customAnchors,
+        fullArms: customAnchors.fullArms,
         previewMode,
         time: previewTime
       });
@@ -1066,7 +1197,7 @@
   }
   requestAnimationFrame(previewLoop);
 
-  // 确认生成保存宠物（仅当核心 4 项全部完成并由用户点击时写入）
+  // 确认生成保存宠物（仅当核心 4 项全部完成、主体可用且由用户点击时写入）
   $('btn-commit-pet').addEventListener('click', async () => {
     const btn = $('btn-commit-pet');
     btn.disabled = true;
@@ -1104,8 +1235,17 @@
         images.wallPeek = draftSlots.wallPeek.dataUrl;
       }
 
-      const fullArms = StudioPreview
-        ? StudioPreview.buildCustomFullArms({ armScale, shoulderDx, shoulderDy })
+      const anchors = StudioPreview
+        ? StudioPreview.buildCustomAnchors({
+            bodyOffsetY,
+            bodyScale,
+            leftArmDx,
+            leftArmDy,
+            leftArmScale,
+            rightArmDx,
+            rightArmDy,
+            rightArmScale
+          })
         : undefined;
 
       const charId = `pet_${Date.now().toString(36)}`;
@@ -1115,7 +1255,7 @@
         greeting,
         farewell: `${name} 先休息咯~`,
         theme,
-        anchors: fullArms ? { fullArms } : undefined,
+        anchors,
         images,
         activateImmediately: true
       });
@@ -1134,11 +1274,14 @@
   $('btn-clear-draft').addEventListener('click', () => {
     for (const k of Object.keys(draftSlots)) delete draftSlots[k];
     derivedClick = { dataUrl: null, imgEl: null };
+    bodyMetrics = null;
+    lastBodyCheck = null;
     selectedRefDataUrl = null;
     $('ref-preview').classList.add('hidden');
     $('drop-placeholder').classList.remove('hidden');
     $('ref-file-label').textContent = '尚未选择参考图';
     $('progress-box').classList.add('hidden');
+    refreshBodyCheck();
     renderSlotCards();
     updateCommitGate();
     showToast('已清空当前创作草稿');
