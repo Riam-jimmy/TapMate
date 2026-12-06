@@ -111,6 +111,7 @@ class CharacterStore {
         createdAt: entry.createdAt || stamp,
         updatedAt: stamp,
         theme: entry.theme || {},
+        anchors: entry.anchors || undefined,
         assets
       };
     });
@@ -122,10 +123,13 @@ class CharacterStore {
     const name = String(payload.name || '我的桌宠').trim().slice(0, 24) || '我的桌宠';
     const greeting = String(payload.greeting || '咕噜~ 新伙伴来报到啦！').trim().slice(0, 60);
     const farewell = String(payload.farewell || '下班去喝奶茶咯~').trim().slice(0, 60);
-    const images = payload.images || {};
+    const images = { ...(payload.images || {}) };
 
-    if (!images.neutral) {
-      throw new Error('自定义角色必须提供基础坐姿立绘 (neutral)');
+    if (!images.neutral && !images.neutralArmless) {
+      throw new Error('自定义角色必须提供基础坐姿立绘 (neutral 或 neutralArmless)');
+    }
+    if (!images.neutral && images.neutralArmless) {
+      images.neutral = images.neutralArmless;
     }
 
     const charDir = path.resolve(this.getBaseDir(), id);
@@ -172,6 +176,7 @@ class CharacterStore {
     const now = Date.now();
     const manifest = this._readManifestRaw();
     const existingIdx = manifest.characters.findIndex((c) => c.id === id);
+    const sanitizedAnchors = sanitizeCustomAnchors(payload.anchors);
     const record = {
       id,
       name,
@@ -180,6 +185,7 @@ class CharacterStore {
       createdAt: existingIdx >= 0 ? (manifest.characters[existingIdx].createdAt || now) : now,
       updatedAt: now,
       theme: payload.theme || {},
+      ...(sanitizedAnchors ? { anchors: sanitizedAnchors } : {}),
       files
     };
 
@@ -210,6 +216,29 @@ class CharacterStore {
     }
     return true;
   }
+}
+
+function sanitizeArmAnchor(src) {
+  if (!src || typeof src !== 'object') return null;
+  const out = {};
+  for (const field of ['pivotX', 'pivotY', 'destX', 'destY', 'scale', 'baseRotDeg', 'clickRotDeg']) {
+    if (typeof src[field] === 'number' && Number.isFinite(src[field])) {
+      out[field] = src[field];
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function sanitizeCustomAnchors(anchors) {
+  if (!anchors || typeof anchors !== 'object') return null;
+  const full = anchors.fullArms;
+  if (!full || typeof full !== 'object') return null;
+  const cleanFull = {};
+  for (const part of ['mouse', 'typeHover', 'typeTap']) {
+    const cleanPart = sanitizeArmAnchor(full[part]);
+    if (cleanPart) cleanFull[part] = cleanPart;
+  }
+  return Object.keys(cleanFull).length > 0 ? { fullArms: cleanFull } : null;
 }
 
 module.exports = {

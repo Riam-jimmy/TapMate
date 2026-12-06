@@ -329,7 +329,7 @@ test('registerCustomCharacters 为含 v2.1 整臂的自定义角色自动注入 
       }
     ]);
 
-    assert.equal(getCharacter('custom_v21').anchors.fullArms, SHARED_FULL_ARMS);
+    assert.deepEqual(getCharacter('custom_v21').anchors.fullArms, SHARED_FULL_ARMS);
     assert.equal(hasFullArmSprites(getCharacter('custom_v21'), {
       armMouseIdle: {},
       armTypeHover: {},

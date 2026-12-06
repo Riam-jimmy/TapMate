@@ -212,12 +212,18 @@ export function registerCustomCharacters(list = []) {
   }
   for (const item of list) {
     if (!item || !item.id || item.id in CHARACTERS) continue;
+    const itemAnchors = item.anchors || {};
     const baseAnchors = {
       ...SHARED_BODY_ANCHORS,
-      ...(item.anchors || {})
+      ...itemAnchors
     };
-    if (item.assets?.armMouseIdle && !baseAnchors.fullArms) {
-      baseAnchors.fullArms = SHARED_FULL_ARMS;
+    const customFull = itemAnchors.fullArms;
+    if (item.assets?.armMouseIdle || customFull) {
+      baseAnchors.fullArms = {
+        mouse: { ...SHARED_FULL_ARMS.mouse, ...(customFull?.mouse || {}) },
+        typeHover: { ...SHARED_FULL_ARMS.typeHover, ...(customFull?.typeHover || {}) },
+        typeTap: { ...SHARED_FULL_ARMS.typeTap, ...(customFull?.typeTap || {}) }
+      };
     }
     CUSTOM_CHARACTERS[item.id] = {
       ...item,

@@ -13,7 +13,7 @@
         <div class="brand-badge">🐾</div>
         <div>
           <div class="brand-title">TapMate</div>
-          <div class="brand-sub">设置与宠物工坊 v2.1</div>
+          <div class="brand-sub">设置与宠物工坊 v2.2</div>
         </div>
       </div>
 
@@ -25,7 +25,7 @@
 
       <div class="sidebar-tip">
         <div class="tip-title">使用小贴士</div>
-        <p>本地极速模式无需任何 API Key，上传角色图后 1 秒即可自动抠图并配齐可爱双手！</p>
+        <p>支持 AI 逐张补全或手动逐槽上传，每张素材均可单独审阅、微调重绘并在实时预览满意后再保存宠物。</p>
       </div>
     </aside>
 
@@ -151,13 +151,54 @@
             <button class="btn secondary" data-preview="remind">喝水提醒牌</button>
           </div>
         </div>
+
+        <div class="card" id="update-card">
+          <div class="card-head-row">
+            <h2>🔄 软件更新</h2>
+            <span id="update-version-badge" class="ver-badge">当前版本 v1.0.0</span>
+          </div>
+          <div class="form-grid">
+            <label class="toggle-row">
+              <div>
+                <div class="label-title">启动时自动联网检测新版本</div>
+                <div class="label-desc">依托 GitHub Releases（Riam-jimmy/TapMate）检查新版安装程序或便携包</div>
+              </div>
+              <input type="checkbox" id="opt-autoCheckUpdate" />
+            </label>
+
+            <div class="input-group">
+              <label>下载加速前缀（可选，留空则直连 GitHub Releases）</label>
+              <div class="key-row">
+                <input type="text" id="opt-updateMirror" class="text-input" placeholder="例如 https://ghproxy.net/ （必须为 https:// 开头）" />
+                <button id="btn-save-mirror" type="button" class="btn secondary">保存</button>
+              </div>
+            </div>
+
+            <div class="btn-group">
+              <button id="btn-check-update" type="button" class="btn primary">🔍 立即检查更新</button>
+              <button id="btn-download-update" type="button" class="btn secondary hidden">⬇️ 下载更新</button>
+              <button id="btn-install-update" type="button" class="btn primary hidden">🚀 立即安装新版</button>
+              <button id="btn-open-release" type="button" class="btn secondary">🌐 打开发布页</button>
+            </div>
+
+            <div id="update-status-text" class="update-status">点击「立即检查更新」即可获取最新发行版信息。</div>
+            <pre id="update-notes-box" class="update-notes hidden"></pre>
+
+            <div id="update-progress-box" class="progress-box hidden">
+              <div id="update-progress-text" class="progress-text">正在下载更新包...</div>
+              <div class="progress-track">
+                <div id="update-progress-bar" class="progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Tab 2: 宠物工坊 -->
       <section class="tab-panel" id="tab-studio">
         <header class="panel-header">
-          <h1>宠物工坊 · 自定义宠物生成</h1>
-          <p>上传任意二次元或卡通人物图片，自动抠图并生成配套Q版手部与交互动作。</p>
+          <h1>宠物工坊 v2.2 · 逐槽审阅与合体预览</h1>
+          <p>按角色原画独立补全 4 个核心部件（含专属双臂）及可选动作，逐张审阅重绘并在下方实时预览满意后再创建。</p>
         </header>
 
         <div class="card">
@@ -166,21 +207,34 @@
         </div>
 
         <div class="card">
-          <h2>创作新宠物</h2>
-          <div class="studio-layout">
-            <div class="upload-column">
+          <div class="card-head-row">
+            <h2>第 1 步：选择工作流与基本信息</h2>
+            <div class="studio-mode-pills">
+              <label class="pill-option">
+                <input type="radio" name="studio-mode" value="ai" checked />
+                <span>✨ AI 逐张补全</span>
+              </label>
+              <label class="pill-option">
+                <input type="radio" name="studio-mode" value="manual" />
+                <span>🧩 手动逐槽上传（无需 AI）</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="studio-top-layout" class="studio-layout">
+            <div id="ai-ref-column" class="upload-column">
               <div id="drop-zone" class="drop-zone">
                 <img id="ref-preview" class="ref-preview hidden" alt="参考图预览" />
                 <div id="drop-placeholder" class="drop-placeholder">
                   <div class="upload-icon">🖼️</div>
-                  <div class="upload-title">拖拽图片到此处，或点击选择</div>
-                  <div class="upload-sub">支持 PNG / JPG / WebP，纯色或透明底效果最佳</div>
+                  <div class="upload-title">拖入 1 张角色正面参考图</div>
+                  <div class="upload-sub">AI 将按此角色服饰画风补全全身坐姿与专属双臂</div>
                 </div>
               </div>
               <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
               <div class="upload-actions">
-                <button id="btn-pick-file" class="btn secondary">选择本地图片...</button>
-                <span id="ref-file-label" class="file-label">尚未选择图片</span>
+                <button id="btn-pick-file" type="button" class="btn secondary">选择角色参考图...</button>
+                <span id="ref-file-label" class="file-label">尚未选择参考图</span>
               </div>
             </div>
 
@@ -197,41 +251,29 @@
 
               <div class="color-row">
                 <div class="input-group">
-                  <label>主视觉主题色</label>
+                  <label>桌面/键鼠主色</label>
                   <input type="color" id="char-primary-color" value="#38BDF8" />
                 </div>
                 <div class="input-group">
-                  <label>服饰/袖口深色</label>
+                  <label>服饰深色</label>
                   <input type="color" id="char-sleeve-color" value="#30385F" />
                 </div>
                 <div class="input-group">
-                  <label>蝴蝶结/装饰点缀</label>
+                  <label>右键高亮/蝴蝶结色</label>
                   <input type="color" id="char-bow-color" value="#F472B6" />
                 </div>
               </div>
 
-              <div class="input-group">
-                <label>生成方式</label>
-                <div class="mode-switch">
-                  <label class="mode-card">
-                    <input type="radio" name="gen-mode" value="local" checked />
-                    <div>
-                      <div class="mode-title">⚡ 本地极速生成（推荐）</div>
-                      <div class="mode-desc">离线 1 秒自动去背景 + v2.1 主题色双节整臂与无线小鼠</div>
-                    </div>
-                  </label>
-                  <label class="mode-card">
-                    <input type="radio" name="gen-mode" value="ai" />
-                    <div>
-                      <div class="mode-title">✨ AI API 精绘</div>
-                      <div class="mode-desc">调用自定义生图 API 绘制全套多动作原画</div>
-                    </div>
-                  </label>
+              <div id="ai-batch-bar" class="ai-batch-bar">
+                <div class="btn-group">
+                  <button id="btn-ai-core" type="button" class="btn primary">✨ AI 补全核心 4 项</button>
+                  <button id="btn-ai-all" type="button" class="btn secondary">🎨 AI 补全全部 8 项</button>
                 </div>
+                <div class="hint-text">生成后不会直接保存，你可先在下方面板逐张审阅、单独重绘，确认后再创建。</div>
               </div>
 
-              <div class="studio-buttons">
-                <button id="btn-generate" class="btn primary">🎨 一键生成并保存宠物</button>
+              <div id="manual-tip-bar" class="manual-tip-bar hidden">
+                当前为<strong>手动逐槽模式（无需 AI Key）</strong>：点击下方各槽位的「📋 复制提示词」发给 ChatGPT/豆包生图，再逐张「📁 上传替换」，纯色或绿幕底将自动去背。
               </div>
 
               <div id="progress-box" class="progress-box hidden">
@@ -242,21 +284,76 @@
               </div>
             </div>
           </div>
+        </div>
 
-          <div id="generated-preview-section" class="generated-section hidden">
-            <h3>生成成品透明预览</h3>
-            <div class="preview-strip">
-              <div class="preview-tile">
-                <div class="checkerboard"><img id="gen-prev-neutral" alt="坐姿" /></div>
-                <span>乖巧坐姿</span>
+        <div class="card">
+          <div class="card-head-row">
+            <h2>第 2 步：逐张审阅与微调素材</h2>
+            <span class="slot-derive-note">💡 鼠标点击态由「左臂·握鼠标」自动毫秒派生，无需额外生图</span>
+          </div>
+
+          <input type="file" id="slot-file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+          <div id="core-slots-grid" class="slots-grid"></div>
+
+          <details class="optional-slots-wrap">
+            <summary>
+              <span>🧩 可选扩展动作槽位（眨眼 / 伸懒腰 / 拎起 / 扒墙，缺省时安全回退）</span>
+              <span id="optional-ready-count" class="ver-badge">0/4 已就绪</span>
+            </summary>
+            <div id="optional-slots-grid" class="slots-grid optional-grid"></div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h2>第 3 步：实机三态合体预览 &amp; 确认生成</h2>
+            <div class="btn-group">
+              <button type="button" class="btn secondary preview-mode-btn active" data-studio-mode="idle">😌 待机态</button>
+              <button type="button" class="btn secondary preview-mode-btn" data-studio-mode="typing">⌨️ 打字态</button>
+              <button type="button" class="btn secondary preview-mode-btn" data-studio-mode="clicking">🖱️ 点击态</button>
+            </div>
+          </div>
+
+          <div class="live-preview-layout">
+            <div class="live-stage checkerboard">
+              <canvas id="studio-live-canvas" width="420" height="380"></canvas>
+            </div>
+
+            <div class="tune-panel">
+              <div class="tune-head">
+                <strong>肩位与臂长微调（仅作用于当前宠物）</strong>
+                <button id="btn-reset-tune" type="button" class="btn secondary btn-xs">↺ 重置</button>
               </div>
-              <div class="preview-tile">
-                <div class="checkerboard"><img id="gen-prev-hand" alt="手部" /></div>
-                <span>配套Q版手部</span>
-              </div>
-              <div class="preview-tile">
-                <div class="checkerboard"><img id="gen-prev-wall" alt="探头" /></div>
-                <span>挂壁探头</span>
+
+              <label class="slider-row">
+                <div class="slider-label">
+                  <span>手臂大小缩放</span>
+                  <span id="val-arm-scale">100%</span>
+                </div>
+                <input id="tune-arm-scale" type="range" min="0.80" max="1.25" step="0.01" value="1" />
+              </label>
+
+              <label class="slider-row">
+                <div class="slider-label">
+                  <span>肩距左右微调 (X)</span>
+                  <span id="val-shoulder-dx">0 px</span>
+                </div>
+                <input id="tune-shoulder-dx" type="range" min="-15" max="15" step="0.5" value="0" />
+              </label>
+
+              <label class="slider-row">
+                <div class="slider-label">
+                  <span>肩高上下微调 (Y)</span>
+                  <span id="val-shoulder-dy">0 px</span>
+                </div>
+                <input id="tune-shoulder-dy" type="range" min="-15" max="15" step="0.5" value="0" />
+              </label>
+
+              <div id="studio-ready-summary" class="ready-summary">核心必填已完成 0/4 项，补齐后即可生成</div>
+
+              <div class="commit-actions">
+                <button id="btn-commit-pet" type="button" class="btn primary" disabled>✅ 确认并生成保存宠物</button>
+                <button id="btn-clear-draft" type="button" class="btn secondary">清空草稿</button>
               </div>
             </div>
           </div>
@@ -309,6 +406,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="arm-recolor.js"></script>
+  <script src="studio-preview.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

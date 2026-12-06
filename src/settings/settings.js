@@ -4,9 +4,29 @@
     { id: 'starlight', name: '星光娘', builtin: true, avatar: '../../assets/characters/starlight/neutral.png' }
   ];
 
-  let appState = { settings: {}, customCharacters: [] };
+  const StudioPreview = window.TapMateStudioPreview;
+  const SLOT_DEFINITIONS = StudioPreview ? StudioPreview.SLOT_DEFINITIONS : [];
+
+  let appState = { settings: {}, customCharacters: [], appVersion: '1.0.0', isPortable: false };
   let selectedRefDataUrl = null;
   let toastTimer = null;
+
+  // 工坊 v2.2 草稿状态
+  let studioMode = 'ai'; // 'ai' | 'manual'
+  let previewMode = 'idle'; // 'idle' | 'typing' | 'clicking'
+  let armScale = 1.0;
+  let shoulderDx = 0;
+  let shoulderDy = 0;
+  let pendingUploadSlotKey = null;
+  let lastPreviewUpdateAt = performance.now();
+  let previewTime = 0;
+
+  const draftSlots = {}; // { [key]: { dataUrl, imgEl, note, busy, statusText } }
+  let derivedClick = { dataUrl: null, imgEl: null };
+
+  // 自动更新状态
+  let latestUpdateInfo = null;
+  let downloadedUpdatePath = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -15,17 +35,20 @@
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
   }
 
-  // 标签页切换
-  document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.nav-item').forEach((b) => b.classList.remove('active'));
-      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
-      btn.classList.add('active');
-      $(`tab-${btn.dataset.tab}`).classList.add('active');
+  function switchToTab(tabName) {
+    document.querySelectorAll('.nav-item').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tabName);
     });
+    document.querySelectorAll('.tab-panel').forEach((p) => {
+      p.classList.toggle('active', p.id === `tab-${tabName}`);
+    });
+  }
+
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => switchToTab(btn.dataset.tab));
   });
 
   async function initState() {
@@ -33,6 +56,9 @@
     renderGeneralSettings();
     renderRoster();
     renderAiSettings();
+    renderUpdaterInfo();
+    renderSlotCards();
+    updateCommitGate();
   }
 
   function renderGeneralSettings() {
@@ -50,6 +76,15 @@
     $('feat-breakReminder').checked = f.breakReminder !== false;
     $('feat-visitorAndNightCap').checked = f.visitorAndNightCap !== false;
     $('feat-forceNightCap').checked = Boolean(f.forceNightCap);
+
+    $('opt-autoCheckUpdate').checked = s.autoCheckUpdate !== false;
+    $('opt-updateMirror').value = s.updateMirror || '';
+  }
+
+  function renderUpdaterInfo() {
+    const ver = appState.appVersion || '1.0.0';
+    const modeText = appState.isPortable ? '便携版' : '安装版';
+    $('update-version-badge').textContent = `当前版本 v${ver} (${modeText})`;
   }
 
   function renderAiSettings() {
@@ -71,7 +106,7 @@
         id: c.id,
         name: c.name,
         builtin: false,
-        avatar: c.assets?.neutral || ''
+        avatar: c.assets?.neutral || c.assets?.neutralArmless || ''
       }))
     ];
 
@@ -144,6 +179,10 @@
   $('opt-alwaysOnTop').addEventListener('change', (e) => saveGeneralPatch({ alwaysOnTop: e.target.checked }));
   $('opt-clickThrough').addEventListener('change', (e) => saveGeneralPatch({ clickThrough: e.target.checked }));
   $('opt-scale').addEventListener('change', (e) => saveGeneralPatch({ scale: parseFloat(e.target.value) || 1 }));
+  $('opt-autoCheckUpdate').addEventListener('change', (e) => saveGeneralPatch({ autoCheckUpdate: e.target.checked }));
+  $('btn-save-mirror').addEventListener('click', () => {
+    saveGeneralPatch({ updateMirror: $('opt-updateMirror').value.trim() });
+  });
 
   const featureIds = [
     'hyperTyping',
@@ -167,6 +206,108 @@
     });
   });
 
+  // --- 内置更新器 UI 逻辑 ---
+  async function handleCheckUpdate() {
+    const btn = $('btn-check-update');
+    btn.disabled = true;
+    $('update-status-text').textContent = '正在连接 GitHub Releases 检查最新版本...';
+    $('btn-download-update').classList.add('hidden');
+    $('btn-install-update').classList.add('hidden');
+    $('update-notes-box').classList.add('hidden');
+
+    try {
+      const mirrorPrefix = $('opt-updateMirror').value.trim();
+      const info = await window.settingsAPI.checkUpdate({ mirrorPrefix });
+      latestUpdateInfo = info;
+      downloadedUpdatePath = null;
+
+      if (info.hasUpdate) {
+        $('update-status-text').textContent = `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}）${info.asset ? ` · 匹配安装包：${info.asset.name}` : ' · 请打开发布页手动下载'}`;
+        if (info.releaseNotes) {
+          $('update-notes-box').textContent = info.releaseNotes;
+          $('update-notes-box').classList.remove('hidden');
+        }
+        if (info.asset) {
+          $('btn-download-update').classList.remove('hidden');
+          $('btn-download-update').disabled = false;
+        }
+      } else {
+        $('update-status-text').textContent = `当前已是最新版本 v${info.currentVersion} 🎉`;
+      }
+    } catch (err) {
+      $('update-status-text').textContent = `检查更新失败：${err.message || err}`;
+      showToast(`检查更新失败：${err.message || err}`);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('btn-check-update').addEventListener('click', handleCheckUpdate);
+
+  $('btn-download-update').addEventListener('click', async () => {
+    if (!latestUpdateInfo?.asset) return;
+    $('btn-download-update').disabled = true;
+    $('update-progress-box').classList.remove('hidden');
+    $('update-progress-bar').style.width = '0%';
+    $('update-progress-text').textContent = `正在下载 ${latestUpdateInfo.asset.name}...`;
+
+    try {
+      const mirrorPrefix = $('opt-updateMirror').value.trim();
+      const res = await window.settingsAPI.downloadUpdate({
+        asset: latestUpdateInfo.asset,
+        mirrorPrefix
+      });
+      downloadedUpdatePath = res.filePath;
+      $('update-progress-bar').style.width = '100%';
+      $('update-progress-text').textContent = `下载完成：${res.fileName} ✓`;
+      $('update-status-text').textContent = `更新包已就绪，点击「立即安装新版」即可${appState.isPortable ? '打开文件夹替换' : '自动启动安装程序'}`;
+      $('btn-install-update').classList.remove('hidden');
+      showToast('更新包下载完成！');
+    } catch (err) {
+      $('update-progress-text').textContent = `下载失败：${err.message || err}`;
+      showToast(`下载失败：${err.message || err}`);
+      $('btn-download-update').disabled = false;
+    }
+  });
+
+  $('btn-install-update').addEventListener('click', async () => {
+    if (!downloadedUpdatePath) return;
+    try {
+      const res = await window.settingsAPI.installUpdate({ filePath: downloadedUpdatePath });
+      if (res?.mode === 'portable') {
+        showToast('已在文件管理器定位新版便携包，关闭当前窗口后替换运行即可');
+      } else {
+        showToast('正在启动安装程序并退出 TapMate...');
+      }
+    } catch (err) {
+      showToast(`启动安装失败：${err.message || err}`);
+    }
+  });
+
+  $('btn-open-release').addEventListener('click', async () => {
+    const url = latestUpdateInfo?.htmlUrl || 'https://github.com/Riam-jimmy/TapMate/releases';
+    try {
+      await window.settingsAPI.openReleasePage(url);
+    } catch (err) {
+      showToast(err.message || '打开页面失败');
+    }
+  });
+
+  window.settingsAPI.onUpdateProgress((info) => {
+    $('update-progress-box').classList.remove('hidden');
+    const pct = Math.max(0, Math.min(100, info.percent || 0));
+    $('update-progress-bar').style.width = `${pct}%`;
+    const mbDone = ((info.transferred || 0) / (1024 * 1024)).toFixed(1);
+    const mbTotal = ((info.total || 0) / (1024 * 1024)).toFixed(1);
+    $('update-progress-text').textContent = `正在下载 (${pct}%)：${mbDone} MB / ${mbTotal} MB`;
+  });
+
+  window.settingsAPI.onFocusUpdate(() => {
+    switchToTab('general');
+    $('update-card').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    handleCheckUpdate();
+  });
+
   // Tab 3: AI 配置保存
   $('btn-toggle-key').addEventListener('click', () => {
     const input = $('ai-apikey');
@@ -187,7 +328,7 @@
     showToast('AI 生图配置已保存到本机');
   });
 
-  // --- 图片上传与颜色提取 ---
+  // --- 图片工具：加载、取色与通用绿幕抠像 ---
   function loadImageEl(src) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -244,7 +385,6 @@
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
       const sat = maxC - minC;
-      // 跳过纯绿幕与过白/过灰背景
       if (g > 180 && r < 110 && b < 110) continue;
       if (maxC > 242 && sat < 20) continue;
       if (maxC < 32) continue;
@@ -283,61 +423,48 @@
     return { primary, sleeve, bow };
   }
 
-  async function setReferenceImage(dataUrl, fileLabel = '已载入参考图') {
-    selectedRefDataUrl = dataUrl;
-    $('ref-preview').src = dataUrl;
-    $('ref-preview').classList.remove('hidden');
-    $('drop-placeholder').classList.add('hidden');
-    $('ref-file-label').textContent = fileLabel;
+  function buildThemeFromInputs() {
+    const primary = $('char-primary-color').value || '#38BDF8';
+    const sleeveMain = $('char-sleeve-color').value || '#30385F';
+    const bowColor = $('char-bow-color').value || '#F472B6';
+    const rightClickGlow = window.TapMateArmRecolor
+      ? window.TapMateArmRecolor.hexToRgba(bowColor, 0.34)
+      : 'rgba(244, 114, 182, 0.34)';
 
-    try {
-      const img = await loadImageEl(dataUrl);
-      const colors = extractDominantColors(img);
-      $('char-primary-color').value = colors.primary;
-      $('char-sleeve-color').value = colors.sleeve;
-      $('char-bow-color').value = colors.bow;
-      if (!$('char-name').value.trim()) {
-        $('char-name').value = fileLabel.replace(/\.[^.]+$/, '').slice(0, 12) || '新桌宠';
-      }
-    } catch {
-      // 忽略自动取色失败
-    }
+    return {
+      deskTop: lightenHex(primary, 0.86),
+      deskEdge: lightenHex(primary, 0.62),
+      deskOutline: '#2B3A67',
+      keyboardBody: darkenHex(sleeveMain, 0.92),
+      keyboardTrim: primary,
+      keycapIdle: '#F8FAFF',
+      keycapIdleBorder: lightenHex(primary, 0.45),
+      keycapActive: primary,
+      keycapGlow: `${primary}B5`,
+      mousepad: lightenHex(primary, 0.72),
+      mousepadBorder: primary,
+      mouseBody: '#FFFFFF',
+      mouseAccent: primary,
+      mouseOutline: '#2B3A67',
+      sleeveMain,
+      sleeveLight: lightenHex(sleeveMain, 0.2),
+      sleeveDark: darkenHex(sleeveMain, 0.65),
+      sleeveGold: '#D8B979',
+      sleeveTrim: '#E2E8F0',
+      laceColor: '#FFFFFF',
+      laceShade: '#E2E8F0',
+      bowColor,
+      rightClickColor: bowColor,
+      rightClickGlow,
+      skin: '#FFE8DD',
+      skinShade: '#F6BEB2',
+      outline: '#273152',
+      particleType: 'sparkle',
+      particleColors: [primary, bowColor, '#FDE68A', '#FFFFFF']
+    };
   }
 
-  $('btn-pick-file').addEventListener('click', async () => {
-    const picked = await window.settingsAPI.selectImageFile();
-    if (picked?.dataUrl) {
-      await setReferenceImage(picked.dataUrl, picked.fileName);
-    }
-  });
-
-  const dropZone = $('drop-zone');
-  dropZone.addEventListener('click', () => $('file-input').click());
-  $('file-input').addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setReferenceImage(reader.result, file.name);
-    reader.readAsDataURL(file);
-  });
-
-  dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('dragover');
-  });
-  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-  dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('dragover');
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setReferenceImage(reader.result, file.name);
-    reader.readAsDataURL(file);
-  });
-
-  // --- 纯 Canvas 自动去背 + Green Despill + 512x512(或256x256) 归一化 ---
-  async function cutoutAndNormalize(dataUrl, { outSize = 512, rightFlush = false, stretchScaleX = 1, stretchScaleY = 1, tiltRad = 0, blushOverlay = false } = {}) {
+  async function cutoutAndNormalize(dataUrl, { outSize = 512, rightFlush = false, paddingRatio = 0.86 } = {}) {
     const img = await loadImageEl(dataUrl);
     const maxSide = 512;
     const scale = Math.min(maxSide / img.width, maxSide / img.height, 1);
@@ -353,14 +480,12 @@
     const imgData = wCtx.getImageData(0, 0, w, h);
     const d = imgData.data;
 
-    // 检查是否已有显著透明区域
     let transparentBorder = 0;
     for (let x = 0; x < w; x += 2) {
       if (d[x * 4 + 3] < 40) transparentBorder++;
     }
 
     if (transparentBorder < w * 0.2) {
-      // 采样四角估计背景色
       const corners = [
         [2, 2],
         [w - 3, 2],
@@ -383,7 +508,6 @@
       const isGreenScreen = bgG > 170 && bgG - bgR > 65 && bgG - bgB > 55;
       const distThresh = isGreenScreen ? 105 : 46;
 
-      // 四边洪泛 BFS 去除背景连通域
       const visited = new Uint8Array(w * h);
       const queue = new Int32Array(w * h);
       let head = 0;
@@ -430,21 +554,19 @@
         if (py + 1 < h) pushIfBg(px, py + 1);
       }
 
-      // 对绿幕模式执行 Despill 去绿边
       if (isGreenScreen) {
         for (let p = 0; p < w * h; p++) {
           const idx = p * 4;
           if (d[idx + 3] === 0) continue;
           const rbMax = Math.max(d[idx], d[idx + 2]);
-          if (d[idx + 1] > rbMax + 18) {
-            d[idx + 1] = Math.round(rbMax + 10);
+          if (d[idx + 1] > rbMax + 16) {
+            d[idx + 1] = Math.round(rbMax + 6);
           }
         }
       }
       wCtx.putImageData(imgData, 0, 0);
     }
 
-    // 计算非透明内容包围盒
     let minX = w;
     let minY = h;
     let maxX = 0;
@@ -474,311 +596,517 @@
     out.height = outSize;
     const oCtx = out.getContext('2d');
 
-    const fitScale = Math.min((outSize * 0.86) / cropW, (outSize * 0.89) / cropH);
-    const dw = cropW * fitScale * stretchScaleX;
-    const dh = cropH * fitScale * stretchScaleY;
+    const fitScale = Math.min((outSize * paddingRatio) / cropW, (outSize * (paddingRatio + 0.02)) / cropH);
+    const dw = cropW * fitScale;
+    const dh = cropH * fitScale;
     const half = outSize / 2;
 
     oCtx.save();
     if (rightFlush) {
       oCtx.translate(outSize - dw / 2, half + outSize * 0.01);
     } else {
-      oCtx.translate(half, half + outSize * 0.02);
+      oCtx.translate(half, half);
     }
-    if (tiltRad) oCtx.rotate(tiltRad);
     oCtx.drawImage(work, minX, minY, cropW, cropH, -dw / 2, -dh / 2, dw, dh);
-    if (blushOverlay) {
-      oCtx.fillStyle = 'rgba(251, 113, 133, 0.28)';
-      oCtx.beginPath();
-      oCtx.ellipse(-55, -18, 28, 16, 0, 0, Math.PI * 2);
-      oCtx.ellipse(55, -18, 28, 16, 0, 0, Math.PI * 2);
-      oCtx.fill();
-    }
     oCtx.restore();
 
     return out.toDataURL('image/png');
   }
 
-  // 根据主题色自动绘制适配 SHARED_HAND_SPRITES 的高精度 Q 版手部精灵
-  function synthesizeHandSprite(kind, { sleeveMain, bowColor, outline = '#273152' }) {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    const drawSleeveAndCuff = (startX, startY, endX, endY, angleRad) => {
-      ctx.save();
-      // 主袖管
-      ctx.beginPath();
-      ctx.moveTo(startX - 38, startY + 26);
-      ctx.lineTo(endX - 44, endY + 28);
-      ctx.lineTo(endX + 44, endY - 28);
-      ctx.lineTo(startX + 38, startY - 26);
-      ctx.closePath();
-      ctx.fillStyle = sleeveMain;
-      ctx.fill();
-      ctx.lineWidth = 7;
-      ctx.strokeStyle = outline;
-      ctx.stroke();
-
-      // 白色花边袖口
-      ctx.translate(endX, endY);
-      ctx.rotate(angleRad);
-      ctx.fillStyle = '#FFFFFF';
-      for (let i = -38; i <= 38; i += 19) {
-        ctx.beginPath();
-        ctx.arc(i, 6, 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = outline;
-        ctx.stroke();
-      }
-
-      // 蝴蝶结饰品
-      ctx.fillStyle = bowColor;
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(0, -14);
-      ctx.lineTo(-22, -26);
-      ctx.lineTo(-18, -4);
-      ctx.closePath();
-      ctx.moveTo(0, -14);
-      ctx.lineTo(22, -26);
-      ctx.lineTo(18, -4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, -14, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+  // --- 工坊 v2.2 槽位状态管理 ---
+  async function setSlotImageFromRaw(slotKey, rawDataUrl) {
+    const isArm = slotKey.startsWith('arm');
+    const cleanDataUrl = await cutoutAndNormalize(rawDataUrl, {
+      outSize: 512,
+      rightFlush: slotKey === 'wallPeek',
+      paddingRatio: isArm ? 0.80 : 0.86
+    });
+    const imgEl = await loadImageEl(cleanDataUrl);
+    draftSlots[slotKey] = {
+      ...(draftSlots[slotKey] || {}),
+      dataUrl: cleanDataUrl,
+      imgEl,
+      busy: false,
+      statusText: '✓ 已就绪'
     };
 
-    const drawCuteHand = (cx, cy, angleRad, palmW, palmH) => {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(angleRad);
-      ctx.fillStyle = '#FFE8DD';
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = 6.5;
-
-      // 掌心
-      ctx.beginPath();
-      ctx.ellipse(0, 0, palmW, palmH, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // 五根软萌圆润手指
-      const fingerAngles = [-0.62, -0.25, 0.08, 0.42, 0.85];
-      const fingerLens = [26, 34, 38, 33, 24];
-      for (let i = 0; i < 5; i++) {
-        ctx.save();
-        ctx.translate(Math.sin(fingerAngles[i]) * (palmW * 0.65), palmH * 0.45);
-        ctx.rotate(fingerAngles[i] * 0.35);
-        ctx.beginPath();
-        ctx.roundRect(-9, -6, 18, fingerLens[i], 9);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-      ctx.restore();
-    };
-
-    if (kind === 'mouse') {
-      // 对齐 SHARED_HAND_SPRITES.mouse: pivot(178,44), palm(98,200), sleeveCap a(141,31) b(236,100)
-      drawCuteHand(98, 178, 0.12, 40, 34);
-      drawSleeveAndCuff(188, 65, 134, 128, -0.62);
-    } else {
-      // 对齐 SHARED_HAND_SPRITES.type: pivot(71,40), palm(164,184), sleeveCap a(102,25) b(20,96)
-      drawCuteHand(160, 176, -0.14, 39, 32);
-      drawSleeveAndCuff(62, 60, 118, 126, 0.68);
+    if (slotKey === 'armMouseIdle' && StudioPreview) {
+      await refreshDerivedClick();
     }
-    return c.toDataURL('image/png');
+    renderSlotCards();
+    updateCommitGate();
   }
 
-  function buildThemeFromInputs() {
-    const primary = $('char-primary-color').value || '#38BDF8';
-    const sleeveMain = $('char-sleeve-color').value || '#30385F';
-    const bowColor = $('char-bow-color').value || '#F472B6';
-    return {
-      deskTop: lightenHex(primary, 0.86),
-      deskEdge: lightenHex(primary, 0.62),
-      deskOutline: '#2B3A67',
-      keyboardBody: darkenHex(sleeveMain, 0.92),
-      keyboardTrim: primary,
-      keycapIdle: '#F8FAFF',
-      keycapIdleBorder: lightenHex(primary, 0.45),
-      keycapActive: primary,
-      keycapGlow: `${primary}B5`,
-      mousepad: lightenHex(primary, 0.72),
-      mousepadBorder: primary,
-      mouseBody: '#FFFFFF',
-      mouseAccent: primary,
-      mouseOutline: '#2B3A67',
-      sleeveMain,
-      sleeveLight: lightenHex(sleeveMain, 0.2),
-      sleeveDark: darkenHex(sleeveMain, 0.65),
-      sleeveGold: '#D8B979',
-      sleeveTrim: '#E2E8F0',
-      laceColor: '#FFFFFF',
-      laceShade: '#E2E8F0',
-      bowColor,
-      rightClickColor: bowColor,
-      rightClickGlow: window.TapMateArmRecolor
-        ? window.TapMateArmRecolor.hexToRgba(bowColor, 0.34)
-        : 'rgba(244, 114, 182, 0.34)',
-      skin: '#FFE8DD',
-      skinShade: '#F6BEB2',
-      outline: '#273152',
-      particleType: 'sparkle',
-      particleColors: [primary, bowColor, '#FDE68A', '#FFFFFF']
-    };
-  }
-
-  async function synthesizeFullArmsFromTemplate(theme) {
-    const recolor = window.TapMateArmRecolor;
-    if (!recolor || typeof recolor.recolorWhaleArmBuffer !== 'function') {
-      return {};
-    }
-    const templates = [
-      { key: 'armMouseIdle', kind: 'mouse_idle', src: '../../assets/characters/whale/arm_mouse_idle.png' },
-      { key: 'armMouseClick', kind: 'mouse_click', src: '../../assets/characters/whale/arm_mouse_click.png' },
-      { key: 'armTypeHover', kind: 'type_hover', src: '../../assets/characters/whale/arm_type_hover.png' },
-      { key: 'armTypeTap', kind: 'type_tap', src: '../../assets/characters/whale/arm_type_tap.png' }
-    ];
-    try {
-      const result = {};
-      for (const tpl of templates) {
-        const img = await loadImageEl(tpl.src);
-        const w = img.width || 512;
-        const h = img.height || 512;
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(img, 0, 0, w, h);
-        const imgData = ctx.getImageData(0, 0, w, h);
-        recolor.recolorWhaleArmBuffer(imgData.data, w, h, {
-          sleeveMain: theme.sleeveMain,
-          bowColor: theme.bowColor,
-          primary: theme.mouseAccent || '#38BDF8',
-          kind: tpl.kind
-        });
-        ctx.putImageData(imgData, 0, 0);
-        result[tpl.key] = c.toDataURL('image/png');
-      }
-      return result;
-    } catch {
-      return {};
-    }
-  }
-
-  // 进度回调监听
-  window.settingsAPI.onAiProgress((info) => {
-    $('progress-box').classList.remove('hidden');
-    const pct = Math.round((info.step / info.total) * 100);
-    $('progress-text').textContent = `AI 精绘进度 (${info.step}/${info.total})：${info.label}${info.status === 'done' ? ' ✓' : '...'}`;
-    $('progress-bar').style.width = `${pct}%`;
-  });
-
-  $('btn-generate').addEventListener('click', async () => {
-    if (!selectedRefDataUrl) {
-      showToast('请先选择或拖入一张参考角色图片');
+  async function refreshDerivedClick() {
+    const idleImg = draftSlots.armMouseIdle?.imgEl;
+    if (!idleImg || !StudioPreview) {
+      derivedClick = { dataUrl: null, imgEl: null };
       return;
     }
+    const accent = $('char-primary-color').value || '#38BDF8';
+    const clickUrl = StudioPreview.deriveMouseClickDataUrl(idleImg, accent);
+    const clickEl = await loadImageEl(clickUrl);
+    derivedClick = { dataUrl: clickUrl, imgEl: clickEl };
+  }
 
-    const genMode = document.querySelector('input[name="gen-mode"]:checked')?.value || 'local';
-    const name = $('char-name').value.trim() || '新桌宠';
-    const greeting = $('char-greeting').value.trim() || `${name} 来陪你工作啦~`;
-    const theme = buildThemeFromInputs();
-    const btn = $('btn-generate');
-    btn.disabled = true;
+  async function setReferenceImage(dataUrl, fileLabel = '已载入参考图') {
+    selectedRefDataUrl = dataUrl;
+    $('ref-preview').src = dataUrl;
+    $('ref-preview').classList.remove('hidden');
+    $('drop-placeholder').classList.add('hidden');
+    $('ref-file-label').textContent = fileLabel;
 
     try {
-      let images = {};
+      const img = await loadImageEl(dataUrl);
+      const colors = extractDominantColors(img);
+      $('char-primary-color').value = colors.primary;
+      $('char-sleeve-color').value = colors.sleeve;
+      $('char-bow-color').value = colors.bow;
+      if (!$('char-name').value.trim()) {
+        $('char-name').value = fileLabel.replace(/\.[^.]+$/, '').slice(0, 12) || '新桌宠';
+      }
+      await refreshDerivedClick();
+    } catch {
+      // 忽略自动取色失败
+    }
+  }
 
-      if (genMode === 'local') {
-        $('progress-box').classList.remove('hidden');
-        $('progress-text').textContent = '正在执行智能去背与Q版动作合成...';
-        $('progress-bar').style.width = '45%';
+  // 主参考图上传事件
+  $('btn-pick-file').addEventListener('click', async () => {
+    const picked = await window.settingsAPI.selectImageFile();
+    if (picked?.dataUrl) {
+      await setReferenceImage(picked.dataUrl, picked.fileName);
+    }
+  });
 
-        const neutral = await cutoutAndNormalize(selectedRefDataUrl);
-        const stretch = await cutoutAndNormalize(selectedRefDataUrl, {
-          stretchScaleX: 1.05,
-          stretchScaleY: 0.96,
-          blushOverlay: true
-        });
-        const stretch3 = await cutoutAndNormalize(selectedRefDataUrl, {
-          stretchScaleX: 1.08,
-          stretchScaleY: 0.93,
-          blushOverlay: true
-        });
-        const lifted = await cutoutAndNormalize(selectedRefDataUrl, {
-          stretchScaleX: 0.94,
-          stretchScaleY: 1.05,
-          tiltRad: 0.06
-        });
-        const wallPeek = await cutoutAndNormalize(selectedRefDataUrl, { rightFlush: true });
-        const handMouse = synthesizeHandSprite('mouse', theme);
-        const handType = synthesizeHandSprite('type', theme);
-        const fullArms = await synthesizeFullArmsFromTemplate(theme);
+  const dropZone = $('drop-zone');
+  dropZone.addEventListener('click', () => $('file-input').click());
+  $('file-input').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setReferenceImage(reader.result, file.name);
+    reader.readAsDataURL(file);
+  });
 
-        images = {
-          neutral,
-          neutralArmless: neutral,
-          stretch,
-          stretch1: neutral,
-          stretch3,
-          lifted,
-          wallPeek,
-          handMouse,
-          handType,
-          ...fullArms
-        };
-        $('progress-bar').style.width = '100%';
-        $('progress-text').textContent = '本地极速生成完成 ✓';
-      } else {
-        const rawResult = await window.settingsAPI.generateAiAssets({
-          referenceImageDataUrl: selectedRefDataUrl,
-          aiConfig: {
-            provider: $('ai-provider').value,
-            endpoint: $('ai-endpoint').value.trim(),
-            model: $('ai-model').value.trim(),
-            apiKey: $('ai-apikey').value.trim()
-          }
-        });
-        $('progress-text').textContent = 'AI 原画生成完成，正在自动绿幕抠图与归一化...';
-        const raw = rawResult.images;
-        const neutral = await cutoutAndNormalize(raw.neutral);
-        const stretch = raw.stretch ? await cutoutAndNormalize(raw.stretch) : neutral;
-        const lifted = raw.lifted ? await cutoutAndNormalize(raw.lifted) : neutral;
-        const wallPeek = raw.wallPeek ? await cutoutAndNormalize(raw.wallPeek, { rightFlush: true }) : await cutoutAndNormalize(raw.neutral, { rightFlush: true });
-        const handMouse = raw.handMouse ? await cutoutAndNormalize(raw.handMouse, { outSize: 256 }) : synthesizeHandSprite('mouse', theme);
-        const handType = raw.handType ? await cutoutAndNormalize(raw.handType, { outSize: 256 }) : synthesizeHandSprite('type', theme);
-        const fullArms = await synthesizeFullArmsFromTemplate(theme);
+  dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setReferenceImage(reader.result, file.name);
+    reader.readAsDataURL(file);
+  });
 
-        images = {
-          neutral,
-          neutralArmless: neutral,
-          stretch,
-          stretch1: neutral,
-          stretch3: stretch,
-          lifted,
-          wallPeek,
-          handMouse,
-          handType,
-          ...fullArms
-        };
+  // 模式切换：AI 逐张补全 vs 手动逐槽上传
+  document.querySelectorAll('input[name="studio-mode"]').forEach((radio) => {
+    radio.addEventListener('change', (e) => {
+      studioMode = e.target.value;
+      const isAi = studioMode === 'ai';
+      $('ai-ref-column').classList.toggle('hidden', !isAi);
+      $('studio-top-layout').classList.toggle('manual-full', !isAi);
+      $('ai-batch-bar').classList.toggle('hidden', !isAi);
+      $('manual-tip-bar').classList.toggle('hidden', isAi);
+      renderSlotCards();
+    });
+  });
+
+  // 槽位单独文件选择
+  $('slot-file-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    const targetKey = pendingUploadSlotKey;
+    e.target.value = '';
+    if (!file || !targetKey) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        await setSlotImageFromRaw(targetKey, reader.result);
+        showToast(`已替换素材「${SLOT_DEFINITIONS.find((s) => s.key === targetKey)?.label || targetKey}」`);
+      } catch (err) {
+        showToast(`处理失败：${err.message || err}`);
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+
+  function readAiConfigFromInputs() {
+    return {
+      provider: $('ai-provider').value,
+      endpoint: $('ai-endpoint').value.trim(),
+      model: $('ai-model').value.trim(),
+      apiKey: $('ai-apikey').value.trim()
+    };
+  }
+
+  async function generateOneSlotWithAi(slotKey, customNote = '') {
+    if (!selectedRefDataUrl) {
+      throw new Error('请先在第 1 步上传一张角色正面参考图');
+    }
+    draftSlots[slotKey] = {
+      ...(draftSlots[slotKey] || {}),
+      busy: true,
+      note: customNote,
+      statusText: '⏳ AI 生成中...'
+    };
+    renderSlotCards();
+
+    try {
+      // 右臂拍键优先附带水平镜像后的左臂握鼠图作第 2 参考图，锁死对称袖型
+      let extraRef = null;
+      if (slotKey === 'armTypeTap' && draftSlots.armMouseIdle?.imgEl && StudioPreview) {
+        extraRef = StudioPreview.mirrorImageDataUrl(draftSlots.armMouseIdle.imgEl);
       }
 
-      $('gen-prev-neutral').src = images.neutral;
-      $('gen-prev-hand').src = images.armMouseIdle || images.handMouse;
-      $('gen-prev-wall').src = images.wallPeek;
-      $('generated-preview-section').classList.remove('hidden');
+      const res = await window.settingsAPI.generateAiSlot({
+        slotKey,
+        referenceImageDataUrl: selectedRefDataUrl,
+        extraReferenceDataUrl: extraRef,
+        customNote,
+        aiConfig: readAiConfigFromInputs()
+      });
+      await setSlotImageFromRaw(slotKey, res.dataUrl);
+    } catch (err) {
+      draftSlots[slotKey] = {
+        ...(draftSlots[slotKey] || {}),
+        busy: false,
+        statusText: `⚠ ${err.message || '生成失败'}`
+      };
+      renderSlotCards();
+      throw err;
+    }
+  }
+
+  async function runAiBatch(slotKeys) {
+    if (!selectedRefDataUrl) {
+      showToast('请先在第 1 步拖入或选择一张角色正面参考图');
+      return;
+    }
+    $('btn-ai-core').disabled = true;
+    $('btn-ai-all').disabled = true;
+    $('progress-box').classList.remove('hidden');
+
+    try {
+      for (let i = 0; i < slotKeys.length; i++) {
+        const key = slotKeys[i];
+        const meta = SLOT_DEFINITIONS.find((s) => s.key === key);
+        const pct = Math.round((i / slotKeys.length) * 100);
+        $('progress-bar').style.width = `${pct}%`;
+        $('progress-text').textContent = `AI 补全进度 (${i + 1}/${slotKeys.length})：正在生成「${meta?.label || key}」...`;
+        await generateOneSlotWithAi(key, draftSlots[key]?.note || '');
+      }
+      $('progress-bar').style.width = '100%';
+      $('progress-text').textContent = `已完成 ${slotKeys.length} 项生成 ✓ 请在下方逐张审阅并预览`;
+      showToast('素材补全完成！请在下方逐张检查并预览合体效果');
+    } catch (err) {
+      $('progress-text').textContent = `中断：${err.message || err}`;
+      showToast(`生成出错：${err.message || err}`);
+    } finally {
+      $('btn-ai-core').disabled = false;
+      $('btn-ai-all').disabled = false;
+    }
+  }
+
+  $('btn-ai-core').addEventListener('click', () => {
+    runAiBatch(['neutralArmless', 'armMouseIdle', 'armTypeHover', 'armTypeTap']);
+  });
+  $('btn-ai-all').addEventListener('click', () => {
+    runAiBatch(SLOT_DEFINITIONS.map((s) => s.key));
+  });
+
+  function renderSlotCards() {
+    const coreGrid = $('core-slots-grid');
+    const optGrid = $('optional-slots-grid');
+    coreGrid.innerHTML = '';
+    optGrid.innerHTML = '';
+
+    let optReady = 0;
+
+    for (const def of SLOT_DEFINITIONS) {
+      const state = draftSlots[def.key] || {};
+      const isReady = Boolean(state.dataUrl);
+      if (!def.required && isReady) optReady += 1;
+
+      const card = document.createElement('div');
+      card.className = `slot-card${isReady ? ' ready' : ''}`;
+
+      // 支持直接向卡片拖入图片替换
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        card.classList.add('dragover');
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('dragover'));
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        card.classList.remove('dragover');
+        const file = e.dataTransfer?.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            await setSlotImageFromRaw(def.key, reader.result);
+            showToast(`已替换素材「${def.label}」`);
+          } catch (err) {
+            showToast(`处理失败：${err.message || err}`);
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+
+      const head = document.createElement('div');
+      head.className = 'slot-head';
+
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'slot-title-wrap';
+      const title = document.createElement('span');
+      title.className = 'slot-title';
+      title.textContent = def.label;
+      const tag = document.createElement('span');
+      tag.className = `slot-tag ${def.required ? 'req' : 'opt'}`;
+      tag.textContent = def.required ? '核心必填' : '可选';
+      titleWrap.appendChild(title);
+      titleWrap.appendChild(tag);
+
+      const status = document.createElement('span');
+      status.className = `slot-status${state.busy ? ' busy' : isReady ? ' ready' : ''}`;
+      status.textContent = state.statusText || (isReady ? '✓ 已就绪' : '待填充');
+
+      head.appendChild(titleWrap);
+      head.appendChild(status);
+      card.appendChild(head);
+
+      const box = document.createElement('div');
+      box.className = 'checkerboard slot-preview-box';
+      if (state.dataUrl) {
+        const img = document.createElement('img');
+        img.src = state.dataUrl;
+        img.alt = def.label;
+        box.appendChild(img);
+      } else {
+        const hint = document.createElement('div');
+        hint.className = 'slot-empty-hint';
+        hint.textContent = studioMode === 'ai' ? '点击下方生成，或直接拖图至此' : '拖入或点击「上传替换」补全';
+        box.appendChild(hint);
+      }
+      card.appendChild(box);
+
+      const desc = document.createElement('div');
+      desc.className = 'slot-desc';
+      desc.textContent = def.desc;
+      card.appendChild(desc);
+
+      if (studioMode === 'ai') {
+        const noteInput = document.createElement('input');
+        noteInput.type = 'text';
+        noteInput.className = 'text-input slot-note-input';
+        noteInput.placeholder = '修改意见（可选，如：手画小一点/袖口加蝴蝶结）';
+        noteInput.value = state.note || '';
+        noteInput.addEventListener('input', (e) => {
+          draftSlots[def.key] = { ...(draftSlots[def.key] || {}), note: e.target.value };
+        });
+        card.appendChild(noteInput);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'slot-actions';
+
+      const uploadBtn = document.createElement('button');
+      uploadBtn.type = 'button';
+      uploadBtn.className = 'btn secondary btn-xs';
+      uploadBtn.textContent = '📁 上传替换';
+      uploadBtn.disabled = Boolean(state.busy);
+      uploadBtn.addEventListener('click', () => {
+        pendingUploadSlotKey = def.key;
+        $('slot-file-input').click();
+      });
+      actions.appendChild(uploadBtn);
+
+      if (studioMode === 'ai') {
+        const regenBtn = document.createElement('button');
+        regenBtn.type = 'button';
+        regenBtn.className = 'btn primary btn-xs';
+        regenBtn.textContent = isReady ? '🔄 重生成' : '✨ AI 生成';
+        regenBtn.disabled = Boolean(state.busy);
+        regenBtn.addEventListener('click', async () => {
+          try {
+            await generateOneSlotWithAi(def.key, draftSlots[def.key]?.note || '');
+            showToast(`「${def.label}」生成完成，请在下方预览确认`);
+          } catch (err) {
+            showToast(err.message || '生成失败');
+          }
+        });
+        actions.appendChild(regenBtn);
+      }
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn secondary btn-xs';
+      copyBtn.textContent = '📋 提示词';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(def.copyPrompt);
+          showToast(`已复制「${def.label}」生图提示词，可粘贴到 ChatGPT/豆包`);
+        } catch {
+          showToast('剪贴板复制失败');
+        }
+      });
+      actions.appendChild(copyBtn);
+
+      if (isReady) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'btn danger btn-xs';
+        clearBtn.textContent = '✕';
+        clearBtn.addEventListener('click', () => {
+          delete draftSlots[def.key];
+          if (def.key === 'armMouseIdle') {
+            derivedClick = { dataUrl: null, imgEl: null };
+          }
+          renderSlotCards();
+          updateCommitGate();
+        });
+        actions.appendChild(clearBtn);
+      }
+
+      card.appendChild(actions);
+
+      if (def.required) coreGrid.appendChild(card);
+      else optGrid.appendChild(card);
+    }
+
+    $('optional-ready-count').textContent = `${optReady}/4 已就绪`;
+  }
+
+  function updateCommitGate() {
+    const coreDefs = SLOT_DEFINITIONS.filter((s) => s.required);
+    const doneCount = coreDefs.filter((s) => Boolean(draftSlots[s.key]?.dataUrl)).length;
+    const allReady = doneCount === coreDefs.length && coreDefs.length > 0;
+    const summary = $('studio-ready-summary');
+
+    if (allReady) {
+      summary.textContent = '核心 4 项已全部就绪 ✓ 预览合体满意后即可生成宠物';
+      summary.classList.add('all-ready');
+      $('btn-commit-pet').disabled = false;
+    } else {
+      const missingLabels = coreDefs
+        .filter((s) => !draftSlots[s.key]?.dataUrl)
+        .map((s) => s.label)
+        .join('、');
+      summary.textContent = `核心必填已完成 ${doneCount}/${coreDefs.length} 项（还缺：${missingLabels}）`;
+      summary.classList.remove('all-ready');
+      $('btn-commit-pet').disabled = true;
+    }
+  }
+
+  // 实时预览交互 & 微调滑块
+  document.querySelectorAll('.preview-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      previewMode = btn.dataset.studioMode;
+      document.querySelectorAll('.preview-mode-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+    });
+  });
+
+  $('tune-arm-scale').addEventListener('input', (e) => {
+    armScale = parseFloat(e.target.value) || 1;
+    $('val-arm-scale').textContent = `${Math.round(armScale * 100)}%`;
+  });
+  $('tune-shoulder-dx').addEventListener('input', (e) => {
+    shoulderDx = parseFloat(e.target.value) || 0;
+    $('val-shoulder-dx').textContent = `${shoulderDx} px`;
+  });
+  $('tune-shoulder-dy').addEventListener('input', (e) => {
+    shoulderDy = parseFloat(e.target.value) || 0;
+    $('val-shoulder-dy').textContent = `${shoulderDy} px`;
+  });
+  $('btn-reset-tune').addEventListener('click', () => {
+    armScale = 1.0;
+    shoulderDx = 0;
+    shoulderDy = 0;
+    $('tune-arm-scale').value = '1';
+    $('tune-shoulder-dx').value = '0';
+    $('tune-shoulder-dy').value = '0';
+    $('val-arm-scale').textContent = '100%';
+    $('val-shoulder-dx').textContent = '0 px';
+    $('val-shoulder-dy').textContent = '0 px';
+  });
+
+  $('char-primary-color').addEventListener('input', () => {
+    refreshDerivedClick();
+  });
+
+  function previewLoop(now) {
+    const dt = Math.min(0.05, (now - lastPreviewUpdateAt) / 1000);
+    lastPreviewUpdateAt = now;
+    previewTime += dt;
+
+    const canvas = $('studio-live-canvas');
+    if (canvas && StudioPreview) {
+      const ctx = canvas.getContext('2d');
+      const fullArms = StudioPreview.buildCustomFullArms({ armScale, shoulderDx, shoulderDy });
+      StudioPreview.renderStudioPreviewFrame(ctx, {
+        bodyImg: draftSlots.neutralArmless?.imgEl || null,
+        mouseIdleImg: draftSlots.armMouseIdle?.imgEl || null,
+        mouseClickImg: derivedClick.imgEl || draftSlots.armMouseIdle?.imgEl || null,
+        typeHoverImg: draftSlots.armTypeHover?.imgEl || null,
+        typeTapImg: draftSlots.armTypeTap?.imgEl || null,
+        theme: buildThemeFromInputs(),
+        fullArms,
+        previewMode,
+        time: previewTime
+      });
+    }
+    requestAnimationFrame(previewLoop);
+  }
+  requestAnimationFrame(previewLoop);
+
+  // 确认生成保存宠物（仅当核心 4 项全部完成并由用户点击时写入）
+  $('btn-commit-pet').addEventListener('click', async () => {
+    const btn = $('btn-commit-pet');
+    btn.disabled = true;
+    try {
+      const name = $('char-name').value.trim() || '新桌宠';
+      const greeting = $('char-greeting').value.trim() || `${name} 来陪你工作啦~`;
+      const theme = buildThemeFromInputs();
+      await refreshDerivedClick();
+
+      const bodyUrl = draftSlots.neutralArmless?.dataUrl;
+      const images = {
+        neutral: bodyUrl,
+        neutralArmless: bodyUrl,
+        armMouseIdle: draftSlots.armMouseIdle?.dataUrl,
+        armMouseClick: derivedClick.dataUrl || draftSlots.armMouseIdle?.dataUrl,
+        armTypeHover: draftSlots.armTypeHover?.dataUrl,
+        armTypeTap: draftSlots.armTypeTap?.dataUrl,
+        handMouse: draftSlots.armMouseIdle?.dataUrl,
+        handType: draftSlots.armTypeTap?.dataUrl
+      };
+
+      if (draftSlots.blink?.dataUrl) {
+        images.blink = draftSlots.blink.dataUrl;
+        images.blinkArmless = draftSlots.blink.dataUrl;
+      }
+      if (draftSlots.stretch?.dataUrl) {
+        images.stretch = draftSlots.stretch.dataUrl;
+        images.stretch1 = draftSlots.stretch.dataUrl;
+        images.stretch3 = draftSlots.stretch.dataUrl;
+      }
+      if (draftSlots.lifted?.dataUrl) {
+        images.lifted = draftSlots.lifted.dataUrl;
+      }
+      if (draftSlots.wallPeek?.dataUrl) {
+        images.wallPeek = draftSlots.wallPeek.dataUrl;
+      }
+
+      const fullArms = StudioPreview
+        ? StudioPreview.buildCustomFullArms({ armScale, shoulderDx, shoulderDy })
+        : undefined;
 
       const charId = `pet_${Date.now().toString(36)}`;
       const res = await window.settingsAPI.saveCustomCharacter({
@@ -787,6 +1115,7 @@
         greeting,
         farewell: `${name} 先休息咯~`,
         theme,
+        anchors: fullArms ? { fullArms } : undefined,
         images,
         activateImmediately: true
       });
@@ -796,11 +1125,23 @@
       renderRoster();
       showToast(`「${name}」已生成并切换上岗！`);
     } catch (err) {
-      showToast(`生成失败：${err.message || err}`);
-      $('progress-text').textContent = `失败：${err.message || err}`;
+      showToast(`保存失败：${err.message || err}`);
     } finally {
-      btn.disabled = false;
+      updateCommitGate();
     }
+  });
+
+  $('btn-clear-draft').addEventListener('click', () => {
+    for (const k of Object.keys(draftSlots)) delete draftSlots[k];
+    derivedClick = { dataUrl: null, imgEl: null };
+    selectedRefDataUrl = null;
+    $('ref-preview').classList.add('hidden');
+    $('drop-placeholder').classList.remove('hidden');
+    $('ref-file-label').textContent = '尚未选择参考图';
+    $('progress-box').classList.add('hidden');
+    renderSlotCards();
+    updateCommitGate();
+    showToast('已清空当前创作草稿');
   });
 
   initState().catch((err) => {

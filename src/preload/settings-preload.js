@@ -7,11 +7,27 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   saveCustomCharacter: (payload) => ipcRenderer.invoke('settings:save-custom-char', payload),
   deleteCustomCharacter: (id) => ipcRenderer.invoke('settings:delete-custom-char', id),
   generateAiAssets: (payload) => ipcRenderer.invoke('settings:ai-generate', payload),
+  generateAiSlot: (payload) => ipcRenderer.invoke('settings:ai-generate-slot', payload),
   onAiProgress: (cb) => {
     const listener = (_event, info) => cb(info);
     ipcRenderer.on('settings:ai-progress', listener);
     return () => ipcRenderer.removeListener('settings:ai-progress', listener);
   },
   previewAction: (action) => ipcRenderer.send('settings:preview-action', action),
-  switchCharacter: (id) => ipcRenderer.send('settings:switch-character', id)
+  switchCharacter: (id) => ipcRenderer.send('settings:switch-character', id),
+  checkUpdate: (payload) => ipcRenderer.invoke('updater:check', payload),
+  downloadUpdate: (payload) => ipcRenderer.invoke('updater:download', payload),
+  installUpdate: (payload) => ipcRenderer.invoke('updater:install', payload),
+  openReleasePage: (url) => ipcRenderer.invoke('updater:open-release', url),
+  onUpdateProgress: (cb) => {
+    const listener = (_event, info) => cb(info);
+    ipcRenderer.on('updater:progress', listener);
+    return () => ipcRenderer.removeListener('updater:progress', listener);
+  },
+  onFocusUpdate: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('settings:focus-update', listener);
+    return () => ipcRenderer.removeListener('settings:focus-update', listener);
+  }
 });
+

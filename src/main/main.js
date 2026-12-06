@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, screen, protocol, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, protocol, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { InputBridge } = require('./input-bridge');
 const { createTrayManager } = require('./tray');
 const { CharacterStore } = require('./character-store');
-const { generateCustomPetAssets } = require('./ai-pet-generator');
+const { generateCustomPetAssets, generateSingleSlotAsset } = require('./ai-pet-generator');
+const { AppUpdater } = require('./auto-updater');
 
 const BASE_WIDTH = 420;
 const BASE_HEIGHT = 380;
@@ -35,6 +36,8 @@ const DEFAULT_SETTINGS = {
   clickThrough: false,
   dockSide: null,
   autoLaunch: false,
+  autoCheckUpdate: true,
+  updateMirror: '',
   features: { ...DEFAULT_FEATURES },
   aiConfig: { ...DEFAULT_AI_CONFIG }
 };
@@ -63,6 +66,10 @@ let settings = {
 let lastIgnoreState = null;
 
 const characterStore = new CharacterStore();
+const appUpdater = new AppUpdater({
+  currentVersion: app ? app.getVersion() : require('../../package.json').version,
+  isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE)
+});
 
 function getSettingsPath() {
   return path.join(app.getPath('userData'), 'settings.json');
@@ -410,6 +417,16 @@ function setupTray() {
       syncDockStateToRenderer();
       if (trayManager) trayManager.refreshMenu();
     },
+    checkForUpdates: () => {
+      const win = openSettingsWindow();
+      if (win.webContents.isLoading()) {
+        win.webContents.once('did-finish-load', () => {
+          if (!win.isDestroyed()) win.webContents.send('settings:focus-update');
+        });
+      } else {
+        win.webContents.send('settings:focus-update');
+      }
+    },
     quit: () => app.quit()
   });
 }
@@ -492,7 +509,9 @@ function registerIpc() {
   // 设置与宠物工坊 IPC
   ipcMain.handle('settings:get-state', () => ({
     settings,
-    customCharacters: characterStore.listCustomCharacters()
+    customCharacters: characterStore.listCustomCharacters(),
+    appVersion: app.getVersion(),
+    isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE)
   }));
 
   ipcMain.handle('settings:save', (_event, patch = {}) => {
@@ -514,6 +533,12 @@ function registerIpc() {
       settings.autoLaunch = patch.autoLaunch;
       applyAutoLaunchSetting(settings.autoLaunch);
     }
+    if (typeof patch.autoCheckUpdate === 'boolean') {
+      settings.autoCheckUpdate = patch.autoCheckUpdate;
+    }
+    if (typeof patch.updateMirror === 'string') {
+      settings.updateMirror = patch.updateMirror.trim();
+    }
     if (patch.features && typeof patch.features === 'object') {
       settings.features = { ...settings.features, ...patch.features };
       sendPetCommand({ type: 'update-features', features: settings.features });
@@ -524,7 +549,12 @@ function registerIpc() {
     saveSettings();
     syncSettingsToRenderer();
     if (trayManager) trayManager.refreshMenu();
-    return { settings, customCharacters: characterStore.listCustomCharacters() };
+    return {
+      settings,
+      customCharacters: characterStore.listCustomCharacters(),
+      appVersion: app.getVersion(),
+      isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE)
+    };
   });
 
   ipcMain.handle('settings:select-image', async () => {
@@ -569,6 +599,7 @@ function registerIpc() {
     const aiCfg = { ...settings.aiConfig, ...(payload.aiConfig || {}) };
     return generateCustomPetAssets({
       referenceImageDataUrl: payload.referenceImageDataUrl,
+      slotKeys: payload.slotKeys || null,
       aiConfig: aiCfg,
       onProgress: (info) => {
         if (!event.sender.isDestroyed()) {
@@ -576,6 +607,57 @@ function registerIpc() {
         }
       }
     });
+  });
+
+  ipcMain.handle('settings:ai-generate-slot', async (_event, payload = {}) => {
+    const aiCfg = { ...settings.aiConfig, ...(payload.aiConfig || {}) };
+    return generateSingleSlotAsset({
+      slotKey: payload.slotKey,
+      referenceImageDataUrl: payload.referenceImageDataUrl,
+      extraReferenceDataUrl: payload.extraReferenceDataUrl || null,
+      customNote: payload.customNote || '',
+      aiConfig: aiCfg
+    });
+  });
+
+  // 内置 GitHub Releases 更新器 IPC
+  ipcMain.handle('updater:check', async (_event, payload = {}) => {
+    const mirror = typeof payload.mirrorPrefix === 'string' ? payload.mirrorPrefix : settings.updateMirror;
+    return appUpdater.checkForUpdates({ mirrorPrefix: mirror });
+  });
+
+  ipcMain.handle('updater:download', async (event, payload = {}) => {
+    const mirror = typeof payload.mirrorPrefix === 'string' ? payload.mirrorPrefix : settings.updateMirror;
+    const destDir = path.join(app.getPath('userData'), 'updates');
+    return appUpdater.downloadUpdate({
+      asset: payload.asset,
+      mirrorPrefix: mirror,
+      destDir,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('updater:progress', info);
+        }
+      }
+    });
+  });
+
+  ipcMain.handle('updater:install', async (_event, payload = {}) => {
+    return appUpdater.installUpdate({
+      filePath: payload.filePath,
+      isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+      onBeforeQuit: () => {
+        setTimeout(() => app.quit(), 250);
+      }
+    });
+  });
+
+  ipcMain.handle('updater:open-release', async (_event, url) => {
+    const safeUrl = String(url || '').trim();
+    if (!safeUrl.startsWith('https://github.com/')) {
+      throw new Error('仅允许打开 GitHub 官方 Release 页面');
+    }
+    await shell.openExternal(safeUrl);
+    return true;
   });
 
   ipcMain.on('settings:preview-action', (_event, action) => {
@@ -643,6 +725,37 @@ if (!gotSingleInstanceLock) {
       }
     });
     inputBridge.start();
+
+    if (!isTestMode && settings.autoCheckUpdate !== false) {
+      setTimeout(async () => {
+        try {
+          const res = await appUpdater.checkForUpdates({ mirrorPrefix: settings.updateMirror });
+          if (res.hasUpdate && mainWindow && !mainWindow.isDestroyed()) {
+            const choice = await dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              buttons: ['前往更新面板', '暂不更新'],
+              defaultId: 0,
+              cancelId: 1,
+              title: 'TapMate 发现新版本',
+              message: `发现新版本 v${res.latestVersion}（当前 v${res.currentVersion}）`,
+              detail: res.releaseNotes ? res.releaseNotes.slice(0, 300) : '建议前往更新面板下载最新版本。'
+            });
+            if (choice.response === 0) {
+              const win = openSettingsWindow();
+              if (win.webContents.isLoading()) {
+                win.webContents.once('did-finish-load', () => {
+                  if (!win.isDestroyed()) win.webContents.send('settings:focus-update');
+                });
+              } else {
+                win.webContents.send('settings:focus-update');
+              }
+            }
+          }
+        } catch {
+          // 启动静默检查忽略离线/网络波动
+        }
+      }, 6000);
+    }
   });
 }
 

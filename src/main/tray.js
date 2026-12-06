@@ -100,6 +100,10 @@ function buildContextMenuTemplate(getSettings, actions) {
     },
     { type: 'separator' },
     {
+      label: '🔄 检查更新...',
+      click: () => actions.checkForUpdates && actions.checkForUpdates()
+    },
+    {
       label: '退出',
       click: () => actions.quit()
     }
