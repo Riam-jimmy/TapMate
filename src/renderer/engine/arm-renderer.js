@@ -302,11 +302,11 @@ function renderFullArms(ctx, {
       }
       if (isRight) {
         ctx.save();
-        ctx.fillStyle = 'rgba(244, 114, 182, 0.32)';
+        ctx.fillStyle = theme?.rightClickGlow || 'rgba(244, 114, 182, 0.32)';
         ctx.beginPath();
         ctx.ellipse(rx - 4.0, ry, 5.5, 4.5, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#F472B6';
+        ctx.strokeStyle = theme?.rightClickColor || '#F472B6';
         ctx.globalAlpha = 0.85;
         ctx.lineWidth = 2.0;
         ctx.beginPath();

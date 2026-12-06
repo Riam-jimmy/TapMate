@@ -66,33 +66,45 @@ function createMockCtx() {
   return { ctx, draws, ellipses, strokes };
 }
 
-test('鲸鱼娘 v2.1 完整双节整臂资源与锚点配置完整，旧发丝遮罩已移除', () => {
-  const whale = CHARACTERS.whale;
-  assert.ok(whale.assets.armMouseIdle);
-  assert.ok(whale.assets.armMouseClick);
-  assert.ok(whale.assets.armTypeHover);
-  assert.ok(whale.assets.armTypeTap);
-  assert.ok(whale.anchors.fullArms?.mouse);
-  assert.ok(whale.anchors.fullArms?.typeHover);
-  assert.ok(whale.anchors.fullArms?.typeTap);
+test('鲸鱼娘与星光娘 v2.1 完整双节整臂资源与锚点配置完整，旧发丝遮罩已移除', () => {
+  for (const charId of ['whale', 'starlight']) {
+    const ch = CHARACTERS[charId];
+    assert.ok(ch.assets.armMouseIdle, `${charId} 缺少 armMouseIdle`);
+    assert.ok(ch.assets.armMouseClick, `${charId} 缺少 armMouseClick`);
+    assert.ok(ch.assets.armTypeHover, `${charId} 缺少 armTypeHover`);
+    assert.ok(ch.assets.armTypeTap, `${charId} 缺少 armTypeTap`);
+    assert.ok(ch.anchors.fullArms?.mouse, `${charId} 缺少 fullArms.mouse`);
+    assert.ok(ch.anchors.fullArms?.typeHover, `${charId} 缺少 fullArms.typeHover`);
+    assert.ok(ch.anchors.fullArms?.typeTap, `${charId} 缺少 fullArms.typeTap`);
 
-  const whaleAssetDir = path.join(ROOT, 'assets', 'characters', 'whale');
-  for (const name of ['arm_mouse_idle.png', 'arm_mouse_click.png', 'arm_type_hover.png', 'arm_type_tap.png']) {
-    assert.equal(fs.existsSync(path.join(whaleAssetDir, name)), true, `${name} 应存在`);
+    const assetDir = path.join(ROOT, 'assets', 'characters', charId);
+    for (const name of ['arm_mouse_idle.png', 'arm_mouse_click.png', 'arm_type_hover.png', 'arm_type_tap.png']) {
+      assert.equal(fs.existsSync(path.join(assetDir, name)), true, `${charId}/${name} 应存在`);
+    }
   }
-  assert.equal(fs.existsSync(path.join(whaleAssetDir, 'arm_hair_mask.png')), false, 'arm_hair_mask.png 应已归档移除');
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'assets', 'characters', 'whale', 'arm_hair_mask.png')),
+    false,
+    'arm_hair_mask.png 应已归档移除'
+  );
 });
 
-test('hasFullArmSprites 正确识别 v2.1 整臂角色并兼容星光娘回退模式', () => {
-  const whaleSprites = {
+test('hasFullArmSprites 正确识别内置整臂角色并兼容自定义角色回退模式', () => {
+  const fullSprites = {
     armMouseIdle: { name: 'armMouseIdle' },
     armMouseClick: { name: 'armMouseClick' },
     armTypeHover: { name: 'armTypeHover' },
     armTypeTap: { name: 'armTypeTap' }
   };
-  assert.equal(hasFullArmSprites(CHARACTERS.whale, whaleSprites), true);
+  assert.equal(hasFullArmSprites(CHARACTERS.whale, fullSprites), true);
+  assert.equal(hasFullArmSprites(CHARACTERS.starlight, fullSprites), true);
   assert.equal(hasFullArmSprites(CHARACTERS.whale, { handMouse: {}, handType: {} }), false);
-  assert.equal(hasFullArmSprites(CHARACTERS.starlight, { handMouse: {}, handType: {} }), false);
+
+  const customChar = {
+    id: 'custom_test',
+    anchors: { ...CHARACTERS.whale.anchors, fullArms: undefined }
+  };
+  assert.equal(hasFullArmSprites(customChar, { handMouse: {}, handType: {} }), false);
 });
 
 test('mapMouseToPad 返回 (151, 280) 中心点且收敛在 ±12px / ±6px 范围内', () => {
@@ -125,19 +137,19 @@ test('renderDeskAndPeripherals 在 hideMouse 为 true 时跳过独立鼠标绘�
   assert.equal(mockHidden.ellipses.length, 0, 'v2.1 整臂自带鼠标时不应绘制独立鼠标椭圆');
 });
 
-test('renderArms 在待机/打字/左键/右键间正确切换整臂帧并保留星光娘回退', () => {
-  const whaleSprites = {
+test('renderArms 在待机/打字/左键/右键间正确切换鲸鱼娘与星光娘整臂并保留自定义回退', () => {
+  const fullSprites = {
     armMouseIdle: { id: 'armMouseIdle' },
     armMouseClick: { id: 'armMouseClick' },
     armTypeHover: { id: 'armTypeHover' },
     armTypeTap: { id: 'armTypeTap' }
   };
 
-  // 1. 待机态：armMouseIdle + armTypeHover
+  // 1. 鲸鱼娘待机态：armMouseIdle + armTypeHover
   const idleMock = createMockCtx();
   renderArms(idleMock.ctx, {
     character: CHARACTERS.whale,
-    sprites: whaleSprites,
+    sprites: fullSprites,
     leftHandPos: KEY_ZONE_TARGETS.mid,
     leftExtendedAmount: 0,
     keyStrikePulse: 0,
@@ -147,25 +159,11 @@ test('renderArms 在待机/打字/左键/右键间正确切换整臂帧并保留
   });
   assert.deepEqual(idleMock.draws.map((d) => d.img.id), ['armMouseIdle', 'armTypeHover']);
 
-  // 2. 打字态：armMouseIdle + armTypeTap
-  const typeMock = createMockCtx();
-  renderArms(typeMock.ctx, {
-    character: CHARACTERS.whale,
-    sprites: whaleSprites,
-    leftHandPos: KEY_ZONE_TARGETS.left,
-    leftExtendedAmount: 0.9,
-    keyStrikePulse: 0.8,
-    mousePos: mapMouseToPad(0.5, 0.5),
-    mouseButtons: { l: false, r: false, m: false },
-    isKeyDown: true
-  });
-  assert.deepEqual(typeMock.draws.map((d) => d.img.id), ['armMouseIdle', 'armTypeTap']);
-
-  // 3. 右键点击：切换 armMouseClick 且带粉色区分点击环
+  // 2. 鲸鱼娘右键点击：切换 armMouseClick 且带粉色 (#F472B6) 高亮环
   const rClickMock = createMockCtx();
   renderArms(rClickMock.ctx, {
     character: CHARACTERS.whale,
-    sprites: whaleSprites,
+    sprites: fullSprites,
     leftHandPos: KEY_ZONE_TARGETS.mid,
     leftExtendedAmount: 0,
     keyStrikePulse: 0,
@@ -174,22 +172,67 @@ test('renderArms 在待机/打字/左键/右键间正确切换整臂帧并保留
     isKeyDown: false
   });
   assert.deepEqual(rClickMock.draws.map((d) => d.img.id), ['armMouseClick', 'armTypeHover']);
-  assert.ok(rClickMock.strokes.includes('#F472B6'), '右键点击应绘制粉色高亮环区分左键');
+  assert.ok(rClickMock.strokes.includes('#F472B6'), '鲸鱼娘右键点击应绘制粉色高亮环');
 
-  // 4. 星光娘未配备整臂图时走旧版 handMouse 兼容分支
-  const starlightSprites = {
-    handMouse: { id: 'handMouse' },
-    handType: { id: 'handType' }
-  };
-  const starMock = createMockCtx();
-  renderArms(starMock.ctx, {
+  // 3. 星光娘三态：待机、打字与右键暖星金 (#FDE68A) 点击环
+  const starIdleMock = createMockCtx();
+  renderArms(starIdleMock.ctx, {
     character: CHARACTERS.starlight,
-    sprites: starlightSprites,
+    sprites: fullSprites,
+    leftHandPos: KEY_ZONE_TARGETS.mid,
+    leftExtendedAmount: 0,
+    keyStrikePulse: 0,
+    mousePos: mapMouseToPad(0.5, 0.5),
+    mouseButtons: { l: false, r: false, m: false },
+    isKeyDown: false
+  });
+  assert.deepEqual(starIdleMock.draws.map((d) => d.img.id), ['armMouseIdle', 'armTypeHover']);
+
+  const starTypeMock = createMockCtx();
+  renderArms(starTypeMock.ctx, {
+    character: CHARACTERS.starlight,
+    sprites: fullSprites,
+    leftHandPos: KEY_ZONE_TARGETS.left,
+    leftExtendedAmount: 0.9,
+    keyStrikePulse: 0.8,
+    mousePos: mapMouseToPad(0.5, 0.5),
+    mouseButtons: { l: false, r: false, m: false },
+    isKeyDown: true
+  });
+  assert.deepEqual(starTypeMock.draws.map((d) => d.img.id), ['armMouseIdle', 'armTypeTap']);
+
+  const starRClickMock = createMockCtx();
+  renderArms(starRClickMock.ctx, {
+    character: CHARACTERS.starlight,
+    sprites: fullSprites,
+    leftHandPos: KEY_ZONE_TARGETS.mid,
+    leftExtendedAmount: 0,
+    keyStrikePulse: 0,
+    mousePos: mapMouseToPad(0.5, 0.5),
+    mouseButtons: { l: false, r: true, m: false },
+    isKeyDown: false
+  });
+  assert.deepEqual(starRClickMock.draws.map((d) => d.img.id), ['armMouseClick', 'armTypeHover']);
+  assert.ok(starRClickMock.strokes.includes('#FDE68A'), '星光娘右键点击应绘制暖星金高亮环');
+
+  // 4. 无 fullArms 的自定义角色走旧版 handMouse 兼容分支
+  const customChar = {
+    id: 'custom_legacy',
+    theme: CHARACTERS.starlight.theme,
+    anchors: {
+      ...CHARACTERS.starlight.anchors,
+      fullArms: undefined
+    }
+  };
+  const customMock = createMockCtx();
+  renderArms(customMock.ctx, {
+    character: customChar,
+    sprites: { handMouse: { id: 'handMouse' }, handType: { id: 'handType' } },
     leftHandPos: KEY_ZONE_TARGETS.mid,
     leftExtendedAmount: 0,
     keyStrikePulse: 0,
     mousePos: mapMouseToPad(0.5, 0.5),
     mouseButtons: { l: false, r: false, m: false }
   });
-  assert.deepEqual(starMock.draws.map((d) => d.img.id), ['handMouse']);
+  assert.deepEqual(customMock.draws.map((d) => d.img.id), ['handMouse']);
 });

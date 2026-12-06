@@ -116,7 +116,7 @@ export class PetCanvasEngine {
           x: pad.x,
           y: pad.y - 6,
           size: 4,
-          color: evt.b === 'r' ? '#F472B6' : char.theme.mouseAccent,
+          color: evt.b === 'r' ? (char.theme.rightClickColor || '#F472B6') : char.theme.mouseAccent,
           life: 0.28
         });
         break;

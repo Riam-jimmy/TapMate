@@ -17,6 +17,38 @@ const SHARED_HAND_SPRITES = {
   }
 };
 
+const SHARED_FULL_ARMS = {
+  mouse: {
+    pivotX: 308,
+    pivotY: 92,
+    destX: 171,
+    destY: 238,
+    scale: 0.138,
+    baseRotDeg: 2,
+    clickRotDeg: 3,
+    shadow: { cx: 151, cy: 281, rx: 14, ry: 6, deg: 12 },
+    rippleCenter: { x: 151.5, y: 282 }
+  },
+  typeHover: {
+    pivotX: 345,
+    pivotY: 118,
+    destX: 246,
+    destY: 239,
+    scale: 0.135,
+    baseRotDeg: 4,
+    shadow: { cx: 222, cy: 270, rx: 12, ry: 5, deg: 12 }
+  },
+  typeTap: {
+    pivotX: 204,
+    pivotY: 92,
+    destX: 247,
+    destY: 238,
+    scale: 0.138,
+    baseRotDeg: -6,
+    shadow: { cx: 261, cy: 274, rx: 14, ry: 6, deg: -12 }
+  }
+};
+
 export const SHARED_BODY_ANCHORS = {
   bodyCenterX: 210,
   bodyBottomY: 330,
@@ -90,42 +122,14 @@ export const CHARACTERS = {
       skinShade: '#F6BEB2',
       outline: '#273152',
       particleType: 'bubble',
-      particleColors: ['#7DD3FC', '#38BDF8', '#BAE6FD', '#FFFFFF']
+      particleColors: ['#7DD3FC', '#38BDF8', '#BAE6FD', '#FFFFFF'],
+      rightClickColor: '#F472B6',
+      rightClickGlow: 'rgba(244, 114, 182, 0.32)'
     },
     anchors: {
       ...SHARED_BODY_ANCHORS,
       accessory: { x: 112, y: 224, width: 112, height: 112, pivotX: 0.78, pivotY: 0.72 },
-      fullArms: {
-        mouse: {
-          pivotX: 308,
-          pivotY: 92,
-          destX: 171,
-          destY: 238,
-          scale: 0.138,
-          baseRotDeg: 2,
-          clickRotDeg: 3,
-          shadow: { cx: 151, cy: 281, rx: 14, ry: 6, deg: 12 },
-          rippleCenter: { x: 151.5, y: 282 }
-        },
-        typeHover: {
-          pivotX: 345,
-          pivotY: 118,
-          destX: 246,
-          destY: 239,
-          scale: 0.135,
-          baseRotDeg: 4,
-          shadow: { cx: 222, cy: 270, rx: 12, ry: 5, deg: 12 }
-        },
-        typeTap: {
-          pivotX: 204,
-          pivotY: 92,
-          destX: 247,
-          destY: 238,
-          scale: 0.138,
-          baseRotDeg: -6,
-          shadow: { cx: 261, cy: 274, rx: 14, ry: 6, deg: -12 }
-        }
-      }
+      fullArms: SHARED_FULL_ARMS
     }
   },
   starlight: {
@@ -151,6 +155,10 @@ export const CHARACTERS = {
       wallPeek: '../../assets/characters/starlight/wall_peek.png',
       handType: '../../assets/characters/starlight/hand_type.png',
       handMouse: '../../assets/characters/starlight/hand_mouse.png',
+      armMouseIdle: '../../assets/characters/starlight/arm_mouse_idle.png',
+      armMouseClick: '../../assets/characters/starlight/arm_mouse_click.png',
+      armTypeHover: '../../assets/characters/starlight/arm_type_hover.png',
+      armTypeTap: '../../assets/characters/starlight/arm_type_tap.png',
       accessory: '../../assets/characters/starlight/halo.png'
     },
     accessoryType: 'halo',
@@ -181,11 +189,14 @@ export const CHARACTERS = {
       skinShade: '#F6C1C4',
       outline: '#352854',
       particleType: 'star',
-      particleColors: ['#E9D5FF', '#C084FC', '#FDE68A', '#93C5FD']
+      particleColors: ['#E9D5FF', '#C084FC', '#FDE68A', '#93C5FD'],
+      rightClickColor: '#FDE68A',
+      rightClickGlow: 'rgba(253, 230, 138, 0.36)'
     },
     anchors: {
       ...SHARED_BODY_ANCHORS,
-      accessory: { x: 210, y: 96, width: 132, height: 132, pivotX: 0.5, pivotY: 0.5 }
+      accessory: { x: 210, y: 96, width: 132, height: 132, pivotX: 0.5, pivotY: 0.5 },
+      fullArms: SHARED_FULL_ARMS
     }
   }
 };
