@@ -627,12 +627,54 @@
       laceColor: '#FFFFFF',
       laceShade: '#E2E8F0',
       bowColor,
+      rightClickColor: bowColor,
+      rightClickGlow: window.TapMateArmRecolor
+        ? window.TapMateArmRecolor.hexToRgba(bowColor, 0.34)
+        : 'rgba(244, 114, 182, 0.34)',
       skin: '#FFE8DD',
       skinShade: '#F6BEB2',
       outline: '#273152',
       particleType: 'sparkle',
       particleColors: [primary, bowColor, '#FDE68A', '#FFFFFF']
     };
+  }
+
+  async function synthesizeFullArmsFromTemplate(theme) {
+    const recolor = window.TapMateArmRecolor;
+    if (!recolor || typeof recolor.recolorWhaleArmBuffer !== 'function') {
+      return {};
+    }
+    const templates = [
+      { key: 'armMouseIdle', kind: 'mouse_idle', src: '../../assets/characters/whale/arm_mouse_idle.png' },
+      { key: 'armMouseClick', kind: 'mouse_click', src: '../../assets/characters/whale/arm_mouse_click.png' },
+      { key: 'armTypeHover', kind: 'type_hover', src: '../../assets/characters/whale/arm_type_hover.png' },
+      { key: 'armTypeTap', kind: 'type_tap', src: '../../assets/characters/whale/arm_type_tap.png' }
+    ];
+    try {
+      const result = {};
+      for (const tpl of templates) {
+        const img = await loadImageEl(tpl.src);
+        const w = img.width || 512;
+        const h = img.height || 512;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        recolor.recolorWhaleArmBuffer(imgData.data, w, h, {
+          sleeveMain: theme.sleeveMain,
+          bowColor: theme.bowColor,
+          primary: theme.mouseAccent || '#38BDF8',
+          kind: tpl.kind
+        });
+        ctx.putImageData(imgData, 0, 0);
+        result[tpl.key] = c.toDataURL('image/png');
+      }
+      return result;
+    } catch {
+      return {};
+    }
   }
 
   // 进度回调监听
@@ -683,6 +725,7 @@
         const wallPeek = await cutoutAndNormalize(selectedRefDataUrl, { rightFlush: true });
         const handMouse = synthesizeHandSprite('mouse', theme);
         const handType = synthesizeHandSprite('type', theme);
+        const fullArms = await synthesizeFullArmsFromTemplate(theme);
 
         images = {
           neutral,
@@ -693,7 +736,8 @@
           lifted,
           wallPeek,
           handMouse,
-          handType
+          handType,
+          ...fullArms
         };
         $('progress-bar').style.width = '100%';
         $('progress-text').textContent = '本地极速生成完成 ✓';
@@ -715,6 +759,7 @@
         const wallPeek = raw.wallPeek ? await cutoutAndNormalize(raw.wallPeek, { rightFlush: true }) : await cutoutAndNormalize(raw.neutral, { rightFlush: true });
         const handMouse = raw.handMouse ? await cutoutAndNormalize(raw.handMouse, { outSize: 256 }) : synthesizeHandSprite('mouse', theme);
         const handType = raw.handType ? await cutoutAndNormalize(raw.handType, { outSize: 256 }) : synthesizeHandSprite('type', theme);
+        const fullArms = await synthesizeFullArmsFromTemplate(theme);
 
         images = {
           neutral,
@@ -725,12 +770,13 @@
           lifted,
           wallPeek,
           handMouse,
-          handType
+          handType,
+          ...fullArms
         };
       }
 
       $('gen-prev-neutral').src = images.neutral;
-      $('gen-prev-hand').src = images.handMouse;
+      $('gen-prev-hand').src = images.armMouseIdle || images.handMouse;
       $('gen-prev-wall').src = images.wallPeek;
       $('generated-preview-section').classList.remove('hidden');
 

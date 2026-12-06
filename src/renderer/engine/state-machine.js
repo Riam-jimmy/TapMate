@@ -55,6 +55,7 @@ export class PetStateMachine {
     this.lastKeyUpTime = -Infinity;
     this.activeKeyZone = 'mid';
     this.keyStrikePulse = 0;
+    this.keyStrikeCount = 0;
 
     this.mouseX = 0.5;
     this.mouseY = 0.5;
@@ -114,6 +115,7 @@ export class PetStateMachine {
     this.activeKeyZone = zone;
     this.lastKeyDownTime = nowMs;
     this.keyStrikePulse = 1.0;
+    this.keyStrikeCount += 1;
     this._registerInput(nowMs);
 
     if (this.features.keyEasterEggs) {

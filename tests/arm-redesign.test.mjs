@@ -4,10 +4,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CHARACTERS, hasFullArmSprites } from '../src/renderer/config/characters.js';
+import { createRequire } from 'node:module';
+
+import {
+  CHARACTERS,
+  SHARED_FULL_ARMS,
+  CUSTOM_CHARACTERS,
+  getCharacter,
+  hasFullArmSprites,
+  registerCustomCharacters
+} from '../src/renderer/config/characters.js';
 import { KEY_ZONE_TARGETS } from '../src/renderer/config/keymap.js';
 import { MOUSEPAD_CENTER, mapMouseToPad, renderDeskAndPeripherals } from '../src/renderer/engine/desk-renderer.js';
 import { renderArms } from '../src/renderer/engine/arm-renderer.js';
+import { PetStateMachine } from '../src/renderer/engine/state-machine.js';
+
+const require = createRequire(import.meta.url);
+const { recolorWhaleArmBuffer } = require('../src/settings/arm-recolor.js');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -16,6 +29,7 @@ function createMockCtx() {
   const draws = [];
   const ellipses = [];
   const strokes = [];
+  const translates = [];
   let currentStrokeStyle = null;
 
   const ctx = {
@@ -34,7 +48,9 @@ function createMockCtx() {
     },
     save() {},
     restore() {},
-    translate() {},
+    translate(x, y) {
+      translates.push({ x, y });
+    },
     rotate() {},
     scale() {},
     beginPath() {},
@@ -63,7 +79,7 @@ function createMockCtx() {
     }
   };
 
-  return { ctx, draws, ellipses, strokes };
+  return { ctx, draws, ellipses, strokes, translates };
 }
 
 test('鲸鱼娘与星光娘 v2.1 完整双节整臂资源与锚点配置完整，旧发丝遮罩已移除', () => {
@@ -235,4 +251,131 @@ test('renderArms 在待机/打字/左键/右键间正确切换鲸鱼娘与星光
     mouseButtons: { l: false, r: false, m: false }
   });
   assert.deepEqual(customMock.draws.map((d) => d.img.id), ['handMouse']);
+});
+
+test('手部动画精调：keyStrikeCount 递增、短点击视觉保持与肩部跟随主体偏移', () => {
+  const sm = new PetStateMachine();
+  assert.equal(sm.keyStrikeCount, 0);
+  sm.onKeyDown(0x41, 100);
+  sm.onKeyDown(0x42, 160);
+  assert.equal(sm.keyStrikeCount, 2);
+
+  const fullSprites = {
+    armMouseIdle: { id: 'armMouseIdle' },
+    armMouseClick: { id: 'armMouseClick' },
+    armTypeHover: { id: 'armTypeHover' },
+    armTypeTap: { id: 'armTypeTap' }
+  };
+
+  // mouseButtons 虽已松开，只要 clickPulse > 0.35 仍保持 armMouseClick 清晰点击视觉
+  const baseMock = createMockCtx();
+  renderArms(baseMock.ctx, {
+    character: CHARACTERS.whale,
+    sprites: fullSprites,
+    leftHandPos: KEY_ZONE_TARGETS.mid,
+    leftExtendedAmount: 0,
+    keyStrikePulse: 0,
+    mousePos: mapMouseToPad(0.5, 0.5),
+    mouseButtons: { l: false, r: false, m: false },
+    clickPulse: 0.65,
+    lastClickButton: 'l',
+    bodyOffsetX: 0,
+    bodyOffsetY: 0
+  });
+  assert.deepEqual(baseMock.draws.map((d) => d.img.id), ['armMouseClick', 'armTypeHover']);
+
+  const shiftedMock = createMockCtx();
+  renderArms(shiftedMock.ctx, {
+    character: CHARACTERS.whale,
+    sprites: fullSprites,
+    leftHandPos: KEY_ZONE_TARGETS.mid,
+    leftExtendedAmount: 0,
+    keyStrikePulse: 0,
+    mousePos: mapMouseToPad(0.5, 0.5),
+    mouseButtons: { l: false, r: false, m: false },
+    clickPulse: 0.65,
+    lastClickButton: 'l',
+    bodyOffsetX: 4,
+    bodyOffsetY: 5
+  });
+  // base mouse dest=(171, 238) + clickDrop 1.0 -> shDx = 4*0.35 = 1.4, shDy = 5*0.42 = 2.1 -> (172.4, 241.1)
+  const mouseSpriteTr = shiftedMock.translates.find((p) => Math.abs(p.x - 172.4) < 0.05);
+  assert.ok(mouseSpriteTr, '左臂肩部应跟随主体 offset 微同步');
+  assert.ok(Math.abs(mouseSpriteTr.y - 241.1) < 0.05);
+});
+
+test('registerCustomCharacters 为含 v2.1 整臂的自定义角色自动注入 SHARED_FULL_ARMS 并兼容旧自定义角色', () => {
+  try {
+    registerCustomCharacters([
+      {
+        id: 'custom_v21',
+        name: '草莓兔',
+        assets: {
+          neutral: 'tapmate-custom://custom_v21/neutral.png',
+          armMouseIdle: 'tapmate-custom://custom_v21/armMouseIdle.png',
+          armMouseClick: 'tapmate-custom://custom_v21/armMouseClick.png',
+          armTypeHover: 'tapmate-custom://custom_v21/armTypeHover.png',
+          armTypeTap: 'tapmate-custom://custom_v21/armTypeTap.png'
+        }
+      },
+      {
+        id: 'custom_v20',
+        name: '旧版宠物',
+        assets: {
+          neutral: 'tapmate-custom://custom_v20/neutral.png',
+          handMouse: 'tapmate-custom://custom_v20/handMouse.png',
+          handType: 'tapmate-custom://custom_v20/handType.png'
+        }
+      }
+    ]);
+
+    assert.equal(getCharacter('custom_v21').anchors.fullArms, SHARED_FULL_ARMS);
+    assert.equal(hasFullArmSprites(getCharacter('custom_v21'), {
+      armMouseIdle: {},
+      armTypeHover: {},
+      armTypeTap: {}
+    }), true);
+
+    assert.equal(getCharacter('custom_v20').anchors.fullArms, undefined);
+    assert.equal(hasFullArmSprites(getCharacter('custom_v20'), {
+      handMouse: {},
+      handType: {}
+    }), false);
+  } finally {
+    for (const k of Object.keys(CUSTOM_CHARACTERS)) delete CUSTOM_CHARACTERS[k];
+  }
+});
+
+test('recolorWhaleArmBuffer 按自定义主题色准确重绘袖子/蝴蝶结/小鼠，同时严格保留暖肤色', () => {
+  // 构造 1x100 像素缓冲区：y=10 袖子深藏青，y=20 上部蝴蝶结天蓝，y=60 暖肤色，y=80 下部小鼠天蓝
+  const w = 1;
+  const h = 100;
+  const buf = new Uint8ClampedArray(w * h * 4);
+  const setPx = (y, r, g, b, a = 255) => {
+    const i = y * 4;
+    buf[i] = r;
+    buf[i + 1] = g;
+    buf[i + 2] = b;
+    buf[i + 3] = a;
+  };
+  setPx(10, 46, 57, 103);    // 深藏青袖子
+  setPx(20, 85, 165, 225);   // 上部蝴蝶结天蓝
+  setPx(60, 254, 237, 229);  // 暖奶油肤色
+  setPx(80, 85, 165, 225);   // 下部小鼠天蓝
+
+  recolorWhaleArmBuffer(buf, w, h, {
+    sleeveMain: '#7A3548', // 绯红紫袖
+    bowColor: '#F472B6',   // 樱花粉蝴蝶结
+    primary: '#34D399',    // 薄荷绿小鼠
+    kind: 'mouse_idle'
+  });
+
+  // 袖子：红色分量显著高于蓝色
+  assert.ok(buf[10 * 4] > buf[10 * 4 + 2], '深藏青袖子应变为偏红紫的定制袖色');
+  // 上部蝴蝶结：应呈粉色系 (r > g && r > b)
+  assert.ok(buf[20 * 4] > buf[20 * 4 + 1] && buf[20 * 4] > buf[20 * 4 + 2], '上部蝴蝶结应映射为樱花粉');
+  // 暖肤色：像素值 100% 不变
+  assert.deepEqual([buf[60 * 4], buf[60 * 4 + 1], buf[60 * 4 + 2]], [254, 237, 229]);
+  // 下部小鼠：应呈绿色系 (g > r && g > b)
+  assert.ok(buf[80 * 4 + 1] > buf[80 * 4] && buf[80 * 4 + 1] > buf[80 * 4 + 2], '下部小鼠应映射为薄荷绿');
 });

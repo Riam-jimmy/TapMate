@@ -626,6 +626,8 @@ export class PetCanvasEngine {
     }
 
     // 1. 角色渲染（正常态优先采用无垂臂 *_armless 底图以实现方案 B+C 跨桌沿前景臂衔接）
+    let bodyOffsetX = 0;
+    let bodyOffsetY = 0;
     if (hoState) {
       const clipSeat = hoState.phase !== 'exchange';
       if (hoState.outgoing) {
@@ -645,11 +647,13 @@ export class PetCanvasEngine {
       const stretchScaleY = 1 + stretchProgress * 0.045 - patSquash;
       const stretchScaleX = 1 - stretchProgress * 0.03 + patSquash * 0.9 + (mode === 'POKE' ? 0.045 : 0);
       const nightActive = this._isNightCapActive();
+      bodyOffsetX = mode === 'POKE' ? pokeSway * 55 : 0;
+      bodyOffsetY = this.typeBounce.value * 0.14 + breathY + dozeNod - stretchProgress * 6 + patSquash * 105;
 
       this._drawCharacterInstance(ctx, {
         id: this.characterId,
-        offsetX: mode === 'POKE' ? pokeSway * 55 : 0,
-        offsetY: this.typeBounce.value * 0.14 + breathY + dozeNod - stretchProgress * 6 + patSquash * 105,
+        offsetX: bodyOffsetX,
+        offsetY: bodyOffsetY,
         scaleX: stretchScaleX - this.typeBounce.value * 0.0012,
         scaleY: stretchScaleY + this.typeBounce.value * 0.0014,
         rotation: this.idleTilt.value + this.lookTilt.value + dizzySway + (stretchProgress > 0 ? Math.sin(this.time * 3.2) * 0.035 * stretchProgress : 0),
@@ -746,7 +750,14 @@ export class PetCanvasEngine {
         wheelImpulse: this.stateMachine.wheelImpulse,
         hideWorkingArms: stretchProgress > 0.01,
         wavePhase: null,
-        time: this.time
+        time: this.time,
+        bodyOffsetX,
+        bodyOffsetY,
+        clickPulse: this.stateMachine.clickPulse,
+        lastClickButton: this.stateMachine.lastClickButton,
+        keyStrikeCount: this.stateMachine.keyStrikeCount,
+        isHyper: this.stateMachine.isHyper,
+        mode
       });
     }
 

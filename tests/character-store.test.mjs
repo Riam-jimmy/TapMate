@@ -25,6 +25,10 @@ test('CharacterStore 支持自定义角色保存、读取、删除与 manifest �
       images: {
         neutral: TINY_PNG_DATA_URL,
         handMouse: TINY_PNG_DATA_URL,
+        armMouseIdle: TINY_PNG_DATA_URL,
+        armMouseClick: TINY_PNG_DATA_URL,
+        armTypeHover: TINY_PNG_DATA_URL,
+        armTypeTap: TINY_PNG_DATA_URL,
         wallPeek: TINY_PNG_DATA_URL
       }
     });
@@ -33,7 +37,9 @@ test('CharacterStore 支持自定义角色保存、读取、删除与 manifest �
     assert.equal(saved.name, '草莓兔');
     assert.equal(saved.builtin, false);
     assert.ok(saved.assets.neutral.startsWith('tapmate-custom://straw_bunny/neutral.png'));
+    assert.ok(saved.assets.armMouseIdle.startsWith('tapmate-custom://straw_bunny/armMouseIdle.png'));
     assert.ok(fs.existsSync(path.join(tmpDir, 'straw_bunny', 'neutral.png')));
+    assert.ok(fs.existsSync(path.join(tmpDir, 'straw_bunny', 'armTypeTap.png')));
 
     // 新实例从磁盘重新读取 manifest.json 验证持久化
     const reloaded = new CharacterStore(tmpDir);
@@ -41,6 +47,8 @@ test('CharacterStore 支持自定义角色保存、读取、删除与 manifest �
     assert.equal(list.length, 1);
     assert.equal(list[0].id, 'straw_bunny');
     assert.ok(list[0].assets.wallPeek);
+    assert.ok(list[0].assets.armMouseClick);
+    assert.ok(list[0].assets.armTypeHover);
 
     assert.equal(reloaded.deleteCustomCharacter('straw_bunny'), true);
     assert.equal(reloaded.listCustomCharacters().length, 0);

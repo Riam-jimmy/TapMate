@@ -21,7 +21,14 @@ export function renderArms(ctx, {
   wheelImpulse = 0,
   hideWorkingArms = false,
   wavePhase = null,
-  time = 0
+  time = 0,
+  bodyOffsetX = 0,
+  bodyOffsetY = 0,
+  clickPulse = 0,
+  lastClickButton = null,
+  keyStrikeCount = 0,
+  isHyper = false,
+  mode = 'ACTIVE'
 }) {
   const { theme, anchors } = character;
   const spriteAnchors = anchors.handSprites;
@@ -50,7 +57,14 @@ export function renderArms(ctx, {
       isKeyDown,
       wheelImpulse,
       uiRatio,
-      time
+      time,
+      bodyOffsetX,
+      bodyOffsetY,
+      clickPulse,
+      lastClickButton,
+      keyStrikeCount,
+      isHyper,
+      mode
     });
     return;
   }
@@ -261,18 +275,29 @@ function renderFullArms(ctx, {
   isKeyDown,
   wheelImpulse,
   uiRatio,
-  time
+  time,
+  bodyOffsetX = 0,
+  bodyOffsetY = 0,
+  clickPulse = 0,
+  lastClickButton = null,
+  keyStrikeCount = 0,
+  isHyper = false,
+  mode = 'ACTIVE'
 }) {
   const { theme, anchors } = character;
   const fullArms = anchors.fullArms;
+  // 肩部随主体呼吸/弹跳/打盹轻量微同步，确保身体与双臂连接自然一体
+  const shDx = clamp(bodyOffsetX * 0.35, -3.5, 3.5);
+  const shDy = clamp(bodyOffsetY * 0.42, -3.0, 4.0);
 
   // 1. 屏幕左侧 — 宠物右手（完整两节袖握鼠标）：肩轴紧贴，桌面内收跟随与左右键点击反馈
   const mouseCfg = fullArms.mouse;
   if (mouseCfg && sprites.armMouseIdle) {
     const mdx = clamp((mousePos?.x ?? MOUSEPAD_CENTER.x) - MOUSEPAD_CENTER.x, -12, 12);
     const mdy = clamp((mousePos?.y ?? MOUSEPAD_CENTER.y) - MOUSEPAD_CENTER.y, -6, 6);
-    const isLeft = Boolean(mouseButtons?.l);
-    const isRight = Boolean(mouseButtons?.r);
+    const pulseClick = clamp(clickPulse || 0, 0, 1);
+    const isLeft = Boolean(mouseButtons?.l) || (pulseClick > 0.35 && lastClickButton === 'l');
+    const isRight = Boolean(mouseButtons?.r) || (pulseClick > 0.35 && lastClickButton === 'r');
     const isPressed = isLeft || isRight;
     const mouseImg = isPressed && sprites.armMouseClick ? sprites.armMouseClick : sprites.armMouseIdle;
 
@@ -290,13 +315,15 @@ function renderFullArms(ctx, {
     if (isPressed && ripple) {
       const rx = ripple.x + mdx * 0.75;
       const ry = ripple.y + mdy * 0.65;
+      const ringScale = 1 + (1 - pulseClick) * 0.32;
+      const ringAlpha = Math.max(0.55, pulseClick * 0.88);
       if (isLeft) {
         ctx.save();
         ctx.strokeStyle = theme?.mouseAccent || '#38BDF8';
-        ctx.globalAlpha = 0.80;
+        ctx.globalAlpha = ringAlpha;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
-        ctx.ellipse(rx, ry, 8.5, 6.0, 0, 0, Math.PI * 2);
+        ctx.ellipse(rx, ry, 8.5 * ringScale, 6.0 * ringScale, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -307,24 +334,26 @@ function renderFullArms(ctx, {
         ctx.ellipse(rx - 4.0, ry, 5.5, 4.5, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = theme?.rightClickColor || '#F472B6';
-        ctx.globalAlpha = 0.85;
+        ctx.globalAlpha = ringAlpha;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
-        ctx.ellipse(rx - 2.0, ry, 8.5, 6.0, 0, 0, Math.PI * 2);
+        ctx.ellipse(rx - 2.0, ry, 8.5 * ringScale, 6.0 * ringScale, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
     }
 
+    const wheelY = wheelImpulse * 1.1;
+    const wheelRot = wheelImpulse * 1.4;
     const baseScale = mouseCfg.scale * uiRatio;
     drawSpriteTransform(ctx, mouseImg, {
-      destX: mouseCfg.destX + mdx * 0.28,
-      destY: mouseCfg.destY + mdy * 0.25 + (isPressed ? 1.0 : 0) + wheelImpulse * 0.5,
+      destX: mouseCfg.destX + shDx + mdx * 0.28,
+      destY: mouseCfg.destY + shDy + mdy * 0.25 + (isPressed ? 1.0 : 0) + wheelY,
       scaleX: baseScale * (isPressed ? 1.015 : 1),
       scaleY: baseScale * (1 + mdy * 0.008) * (isPressed ? 0.978 : 1),
       pivotX: mouseCfg.pivotX,
       pivotY: mouseCfg.pivotY,
-      angleDeg: (isPressed ? mouseCfg.clickRotDeg : mouseCfg.baseRotDeg) - mdx * 0.72
+      angleDeg: (isPressed ? mouseCfg.clickRotDeg : mouseCfg.baseRotDeg) - mdx * 0.72 + wheelRot
     });
   }
 
@@ -334,14 +363,16 @@ function renderFullArms(ctx, {
 
   if (!isTypingActive && fullArms.typeHover && sprites.armTypeHover) {
     const hoverCfg = fullArms.typeHover;
-    const idleSway = Math.sin(time * 2.2) * 0.7;
+    const isDoze = mode === 'DOZE';
+    const idleSway = isDoze ? Math.sin(time * 1.1) * 0.45 : Math.sin(time * 2.2) * 0.7;
+    const dozeDrop = isDoze ? 1.2 : 0;
     const shadow = hoverCfg.shadow;
     drawArmContactShadow(ctx, shadow.cx, shadow.cy, shadow.rx, shadow.ry, shadow.deg);
 
     const baseScale = hoverCfg.scale * uiRatio;
     drawSpriteTransform(ctx, sprites.armTypeHover, {
-      destX: hoverCfg.destX,
-      destY: hoverCfg.destY,
+      destX: hoverCfg.destX + shDx,
+      destY: hoverCfg.destY + shDy + dozeDrop,
       scaleX: baseScale,
       scaleY: baseScale,
       pivotX: hoverCfg.pivotX,
@@ -352,9 +383,13 @@ function renderFullArms(ctx, {
     const tapCfg = fullArms.typeTap;
     const zoneDx = clamp(((leftHandPos?.x ?? 268) - 268) / 24, -1, 1);
     const zoneDy = clamp(((leftHandPos?.y ?? 282) - 282) / 12, -1, 1);
+    const polarity = keyStrikeCount % 2 === 0 ? 1 : -1;
     const pulse = clamp(keyStrikePulse || 0, 0, 1);
-    const squash = pulse * 0.065;
-    const liftY = -(1 - ext) * 2.8;
+    const strikeSnap = Math.sin(pulse * Math.PI);
+    const energy = isHyper ? 1.22 : 1.0;
+    const easeExt = 1 - Math.pow(1 - ext, 2);
+    const liftY = -(1 - easeExt) * 3.2;
+    const squash = pulse * 0.068 * energy;
 
     const shadow = tapCfg.shadow;
     drawArmContactShadow(
@@ -368,13 +403,13 @@ function renderFullArms(ctx, {
 
     const baseScale = tapCfg.scale * uiRatio;
     drawSpriteTransform(ctx, sprites.armTypeTap, {
-      destX: tapCfg.destX + zoneDx * 2.8,
-      destY: tapCfg.destY + zoneDy * 1.6 + liftY + pulse * 2.2,
+      destX: tapCfg.destX + shDx + zoneDx * 2.8,
+      destY: tapCfg.destY + shDy + zoneDy * 1.6 + liftY + pulse * 2.4 * energy,
       scaleX: baseScale * (1 + squash * 0.45),
       scaleY: baseScale * (1 - squash * 0.72),
       pivotX: tapCfg.pivotX,
       pivotY: tapCfg.pivotY,
-      angleDeg: tapCfg.baseRotDeg - zoneDx * 7.5 + pulse * 2.0
+      angleDeg: tapCfg.baseRotDeg - zoneDx * 7.5 + (pulse * 1.8 + polarity * strikeSnap * 2.2) * energy
     });
   }
 }

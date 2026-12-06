@@ -151,7 +151,11 @@ class CharacterStore {
       'lifted',
       'wallPeek',
       'handType',
-      'handMouse'
+      'handMouse',
+      'armMouseIdle',
+      'armMouseClick',
+      'armTypeHover',
+      'armTypeTap'
     ];
 
     const files = {};

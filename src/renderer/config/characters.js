@@ -17,7 +17,7 @@ const SHARED_HAND_SPRITES = {
   }
 };
 
-const SHARED_FULL_ARMS = {
+export const SHARED_FULL_ARMS = {
   mouse: {
     pivotX: 308,
     pivotY: 92,
@@ -212,13 +212,17 @@ export function registerCustomCharacters(list = []) {
   }
   for (const item of list) {
     if (!item || !item.id || item.id in CHARACTERS) continue;
+    const baseAnchors = {
+      ...SHARED_BODY_ANCHORS,
+      ...(item.anchors || {})
+    };
+    if (item.assets?.armMouseIdle && !baseAnchors.fullArms) {
+      baseAnchors.fullArms = SHARED_FULL_ARMS;
+    }
     CUSTOM_CHARACTERS[item.id] = {
       ...item,
       builtin: false,
-      anchors: {
-        ...SHARED_BODY_ANCHORS,
-        ...(item.anchors || {})
-      }
+      anchors: baseAnchors
     };
   }
 }
