@@ -41,7 +41,7 @@
   4. **无签名安装兼容**：NSIS 安装包由主进程拉起并退出当前实例完成覆盖安装；便携版则打开所在目录方便用户直接替换。
 
 ### 2.2 自动化构建工作流 (`.github/workflows/release.yml`)
-- 监听 `v*` 标签推送及手动触发（`workflow_dispatch`），在 `windows-latest` 上自动执行 `npm test` → `npm run build:hook` → `npx electron-builder --win nsis portable`，并将 `TapMate-Setup-*.exe` 与 `TapMate-*-portable.exe` 上传至对应 GitHub Release，与客户端内置更新器无缝闭环。
+- 监听 `v*` 标签推送及手动触发（`workflow_dispatch`），在 `windows-latest` 上自动执行 `npm test` → `npm run build:hook` → `npx electron-builder --win nsis portable --publish never`（显式禁用 electron-builder 在 tag 推送时的隐式发布，避免未配置 `GH_TOKEN` 时构建失败），并将 `TapMate-Setup-*.exe` 与 `TapMate-*-portable.exe` 上传至对应 GitHub Release，与客户端内置更新器无缝闭环。
 
 ---
 
