@@ -1,0 +1,100 @@
+# TapMate 版本发布记录
+
+本文件记录 TapMate 自初始化以来的功能演进。当前仓库**尚无 Git 标签**，以下版本号依据 `spec/` 升级文档与 Git 提交信息整理，用于发布时创建对应标签与 Release Notes。
+
+## 版本总览
+
+| 版本 | 日期 | 关键提交 | 主题 |
+| :--- | :--- | :--- | :--- |
+| v2.2.1 | 2026-12-07 | `93c20a5` | 工坊主体与左右臂独立微调、主体可用性智能体检 |
+| v2.2.0 | 2026-12-06 | `8033c38` | 宠物工坊逐槽审阅工作流、内置联网自动更新 |
+| v2.1.1 | 2026-12-06 | `20b0e48` | 双臂手感精调、自定义宠物工坊接入整臂 |
+| v2.1.0 | 2026-12-06 | `e5aee07`、`ca44227` | 鲸鱼娘与星光娘同源双节整臂、内八字外设布局 |
+| v2.0.0 | 2026-12-05 | `d616678` | 一体跨桌沿双臂、扒墙探头、多帧伸懒腰、创意互动、宠物工坊 |
+| v1.0.0 | 2026-12-04 | `bff5ff6` | 更名 TapMate、Q 版手部、双 180° 翻转键鼠、Windows 打包 |
+| v0.1.0 | 2026-12-03 | `527ad5c` | 项目初始化：双角色桌面键鼠映射宠物 |
+
+---
+
+## v2.2.1 — 工坊精细微调与主体体检
+
+**日期**：2026-12-07　**提交**：`93c20a5`　**规格**：[`spec/05-studio-and-updater.md`](./spec/05-studio-and-updater.md) 第 3 节
+
+- 主体独立微调：新增「主体上下偏移（`-60..+60px`）」与「主体大小缩放（`70%..140%`）」，持久化至 `manifest.json` 的 `anchors.bodyBottomY` / `bodyWidth` / `bodyHeight`。
+- 左右手臂独立微调：左臂（鼠标手）与右臂（键盘手）各自支持水平/垂直位移（`-30..+30` / `-25..+25`）与缩放（`70%..130%`），工坊预览与实机渲染 1:1 一致。
+- 主体图片智能体检：识别空图、背景未抠净、被桌面严重遮挡、悬空未贴桌与超宽/过小构图；提供「一键自动适配」按轮廓计算最佳偏移与缩放，严重不可用时阻止创建。
+- 渲染层调整：`renderFullArms` 直接使用各手臂自身的 `scale`，主体缩放或抬高时不再连带缩放整臂。
+- 新增测试：`buildCustomAnchors` 微调参数与 `extractBodyMetrics` / `analyzeBodySuitability` 体检逻辑覆盖。
+
+## v2.2.0 — 逐槽审阅工坊与内置自动更新
+
+**日期**：2026-12-06　**提交**：`8033c38`　**规格**：[`spec/05-studio-and-updater.md`](./spec/05-studio-and-updater.md) 第 1–2 节
+
+- 宠物工坊双轨流程：AI 逐张补全与手动逐槽上传统一进入素材槽位工作台，支持逐张审阅、单槽重生成（可附修改意见）或上传替换、实机合体三态预览（`idle` / `typing` / `clicking`）。仅当 4 个核心槽位就绪并手动确认后才写入宠物库并上岗。
+- 8 槽位体系：4 个核心必填（`neutralArmless`、`armMouseIdle`、`armTypeHover`、`armTypeTap`）+ 4 个可选扩展（`blink`、`stretch`、`lifted`、`wallPeek`），手动模式提供一键复制提示词。
+- 角色微调参数按角色隔离持久化至 `anchors.fullArms`，与 `SHARED_FULL_ARMS` 合并，保持旧版自定义角色向后兼容。
+- 内置更新器（`src/main/auto-updater.js`）：查询 `Riam-jimmy/TapMate` 最新 Release，启动约 6 秒后静默检测（可通过 `autoCheckUpdate` 关闭），托盘与设置页支持手动查新、查看发行说明、按 NSIS / portable 形态匹配资产、应用内流式下载与 `MZ` 文件头校验，支持可选 `https://` 加速前缀。
+- 新增 GitHub Actions 工作流（`.github/workflows/release.yml`）：监听 `v*` 标签与手动触发，在 Windows 上执行 `npm test` → 编译原生钩子 → `electron-builder --win nsis portable` → 上传 Release 资产。
+- 新增测试：自动更新器与工坊预览相关用例。
+
+## v2.1.1 — 双臂手感精调与工坊整臂接入
+
+**日期**：2026-12-06　**提交**：`20b0e48`　**规格**：[`spec/04-arm-redesign.md`](./spec/04-arm-redesign.md) 第 6 节
+
+- 肩部绑定主体实时位移（呼吸、打字微弹跳、摸头挤压、打盹点头），跨桌肩帽与衣领保持一体。
+- 极短点击也保留完整按下切换与点击环扩散反馈；滚轮滑动触发手腕轻量俯仰；打字奇偶拍手腕微摆、狂暴模式能量增强、打盹态舒缓摇摆。
+- 新增 `src/settings/arm-recolor.js`：基于鲸鱼娘双节整臂模板像素重着色为自定义宠物主题袖色、蝴蝶结色与鼠标配色，保留暖肤色与金线细节。
+- `CharacterStore` 支持持久化 `armMouseIdle` / `armMouseClick` / `armTypeHover` / `armTypeTap`；具备整臂资源的自定义角色自动挂载 `SHARED_FULL_ARMS` 锚点。
+
+## v2.1.0 — 同源双节整臂重绘
+
+**日期**：2026-12-06　**提交**：`e5aee07`、`ca44227`　**规格**：[`spec/04-arm-redesign.md`](./spec/04-arm-redesign.md)
+
+- 以 Bongo Cat「同源分层」方式重构手臂：从统一母版提取身体与左右臂，取消代码绘制袖管与发丝遮罩层，采用纤细女仆袖与 Q 版团子手，肤色统一为 `#FEEDE5`。
+- 鲸鱼娘完成 4 帧整臂素材（`arm_mouse_idle` / `arm_mouse_click` / `arm_type_hover` / `arm_type_tap`），旧版草稿归档至 `assets/raw/whale/_v21_old/`。
+- 星光娘基于定稿整臂重着色为星紫系，鼠标左键叠加 `#C084FC` 柔光，右键采用暖星金 `#FDE68A` 反馈。
+- 桌面外设升级为内八字布局：左侧鼠标垫 `+12°`、右侧 180° 翻转小键盘 `-12°`，整体向两肩下方内收；鼠标跟随收敛至左右约 `±12px`、前后约 `±6px`。
+- 打字触发 60–80ms 压扁回弹，松键后 150ms 防抖回归待机帧；左右键以不同点击环区分。
+- 新增整臂渲染、锚点与镜像对称性单元测试。
+
+## v2.0.0 — 一体跨桌沿双臂与创意互动
+
+**日期**：2026-12-05　**提交**：`d616678`　**规格**：[`spec/03-v2-upgrade.md`](./spec/03-v2-upgrade.md)
+
+- 一体跨桌沿前景臂：移除垂臂坐姿底图（`*_armless.png`），手臂自肩部泡芙袖起笔跨过桌面，叠加接触阴影并柔化桌沿描边。
+- 原画级侧身扒墙探头（`wall_peek.png`）与多关键帧伸懒腰（起势 → 高举 → 满足微晃 → 回落，约 `3.8s`）。
+- 五组可独立开关的创意互动：疯狂打字「燃起来」与按键/滚轮彩蛋、摸头与戳脸区分及鼠标视线跟随、投喂小零食、久坐喝水/整点举牌、伙伴串门与深夜睡帽。
+- 新增独立设置窗口（常规与互动、宠物工坊、AI 生图配置页签）与自定义宠物双模式生成：本地 Canvas 去背主色提取，AI 精绘模式对接 Gemini / OpenAI 兼容接口；角色清单持久化于 `%APPDATA%\tapmate\custom-characters\manifest.json`，通过 `tapmate-custom://` 白名单协议加载。
+- 打包瘦身：切换 `nsis` + `dir` 目标，`compression: "maximum"`，`afterPack` 脚本剔除多余语言包，后台钩子不再闪现 cmd 窗口。
+
+## v1.0.0 — TapMate 正式命名与 Windows 打包
+
+**日期**：2026-12-04　**提交**：`bff5ff6`
+
+- 项目由 `pet_cat` 更名为 `TapMate`。
+- 升级 Q 版手部贴图与双 180° 翻转键鼠表现，完善摸头、拎起、挥手、伸懒腰等互动动画。
+- 完成 Windows 打包链路：应用图标、托盘图标、Electron Builder 配置与原生钩子集成。
+- 扩充需求与架构文档，新增状态机测试。
+
+## v0.1.0 — 项目初始化
+
+**日期**：2026-12-03　**提交**：`527ad5c`
+
+- 初始化桌面键鼠映射宠物：鲸鱼娘与星光娘双角色、透明置顶画布、全局键鼠钩子、四个分区键位映射、闲置状态机与换班动画。
+- 建立美术素材管线（绿幕去背、Despill、基准对齐）与项目协作规范 `AGENTS.md`。
+
+---
+
+## 发布流程
+
+1. 统一 `package.json` 中的 `version` 与目标发布版本。
+2. 确保 `npm test` 全部通过。
+3. 创建并推送标签：`git tag v2.2.1 && git push origin v2.2.1`。
+4. GitHub Actions 自动构建并上传 `TapMate-Setup-*.exe` 与 `TapMate-*-portable.exe` 至对应 Release（Release Notes 由 `generate_release_notes` 自动生成）。
+5. 客户端更新器会从 `https://api.github.com/repos/Riam-jimmy/TapMate/releases/latest` 检测新版本。
+
+## 发布事项
+
+- **版本号待统一**：`package.json` 与应用内展示仍为 `1.0.0`，而功能代际已到 v2.2.1；安装包名 `TapMate-Setup-${version}.exe` 与更新器比较均依赖该值，发布前需显式更新。
+- **尚无 Git 标签**：仓库当前无任何 `v*` 标签，因此 GitHub Releases 页面尚无历史版本记录；可按上文流程从当前 `HEAD` 补建首个标签。
+- 自动化测试当前为 33 项，全部通过。
