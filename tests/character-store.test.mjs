@@ -93,3 +93,47 @@ test('CharacterStore 严防目录穿越与非法 ID / 内置覆盖', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('CharacterStore 支持 rig2d 骨骼宠物保存、rigData 持久化与二次编辑素材回读', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapmate-rig-store-'));
+  try {
+    const store = new CharacterStore(tmpDir);
+    const saved = store.saveCustomCharacter({
+      id: 'fox_rig_demo',
+      name: '小狐狸骨骼版',
+      renderMode: 'rig2d',
+      rigData: {
+        armMode: 'cutout',
+        bodyOffsetY: -12,
+        bodyScale: 1.08,
+        armWidthRatio: 0.14,
+        palette: { sleeveMain: '#FF8A65', bowColor: '#FF4081' }
+      },
+      images: {
+        rigSource: TINY_PNG_DATA_URL,
+        rigTorso: TINY_PNG_DATA_URL,
+        rigLeftArm: TINY_PNG_DATA_URL,
+        rigRightArm: TINY_PNG_DATA_URL,
+        rigArmMask: TINY_PNG_DATA_URL,
+        blink: TINY_PNG_DATA_URL
+      }
+    });
+
+    assert.equal(saved.renderMode, 'rig2d');
+    assert.equal(saved.rigData.armMode, 'cutout');
+    assert.equal(saved.rigData.bodyOffsetY, -12);
+    assert.equal(saved.rigData.palette.sleeveMain, '#FF8A65');
+    assert.ok(saved.assets.rigTorso.startsWith('tapmate-custom://fox_rig_demo/rigTorso.png'));
+    assert.ok(saved.assets.neutral.startsWith('tapmate-custom://fox_rig_demo/neutral.png'));
+
+    const reloaded = new CharacterStore(tmpDir);
+    const loadedForEdit = reloaded.readCharacterAssetDataUrls('fox_rig_demo');
+    assert.equal(loadedForEdit.character.id, 'fox_rig_demo');
+    assert.equal(loadedForEdit.character.renderMode, 'rig2d');
+    assert.ok(loadedForEdit.dataUrls.rigSource.startsWith('data:image/png;base64,'));
+    assert.ok(loadedForEdit.dataUrls.rigArmMask.startsWith('data:image/png;base64,'));
+    assert.ok(loadedForEdit.dataUrls.blink.startsWith('data:image/png;base64,'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

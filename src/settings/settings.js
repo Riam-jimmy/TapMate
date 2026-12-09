@@ -98,6 +98,7 @@
     const ai = appState.settings?.aiConfig || {};
     $('ai-provider').value = ai.provider || 'gemini';
     $('ai-endpoint').value = ai.endpoint || '';
+    $('ai-vision-model').value = ai.visionModel || '';
     $('ai-model').value = ai.model || 'gemini-2.5-flash-image';
     $('ai-apikey').value = ai.apiKey || '';
   }
@@ -113,7 +114,8 @@
         id: c.id,
         name: c.name,
         builtin: false,
-        avatar: c.assets?.neutral || c.assets?.neutralArmless || ''
+        renderMode: c.renderMode || 'sprites',
+        avatar: c.assets?.neutral || c.assets?.neutralArmless || c.assets?.rigSource || ''
       }))
     ];
 
@@ -135,7 +137,8 @@
       title.textContent = item.name;
       const tag = document.createElement('div');
       tag.className = 'pet-tag';
-      tag.textContent = activeId === item.id ? '正在值班' : (item.builtin ? '内置角色' : '自定义宠物');
+      const typeLabel = item.builtin ? '内置角色' : (item.renderMode === 'rig2d' ? '🦴 2D骨骼宠' : '自定义多图');
+      tag.textContent = activeId === item.id ? `正在值班 · ${typeLabel}` : typeLabel;
 
       info.appendChild(title);
       info.appendChild(tag);
@@ -158,6 +161,16 @@
       actions.appendChild(switchBtn);
 
       if (!item.builtin) {
+        if (item.renderMode === 'rig2d') {
+          const editBtn = document.createElement('button');
+          editBtn.className = 'btn secondary';
+          editBtn.textContent = '✏️ 编辑';
+          editBtn.addEventListener('click', () => {
+            switchStudioPrimaryMode('rig');
+            rigController?.loadCustomCharacter(item.id);
+          });
+          actions.appendChild(editBtn);
+        }
         const delBtn = document.createElement('button');
         delBtn.className = 'btn danger';
         delBtn.textContent = '删除';
@@ -328,11 +341,12 @@
       aiConfig: {
         provider: $('ai-provider').value,
         endpoint: $('ai-endpoint').value.trim(),
+        visionModel: $('ai-vision-model').value.trim(),
         model: $('ai-model').value.trim(),
         apiKey: $('ai-apikey').value.trim()
       }
     });
-    showToast('AI 生图配置已保存到本机');
+    showToast('AI 视觉识骨与生图配置已保存到本机');
   });
 
   // --- 图片工具：加载、取色与通用绿幕抠像 ---
@@ -792,10 +806,34 @@
     return {
       provider: $('ai-provider').value,
       endpoint: $('ai-endpoint').value.trim(),
+      visionModel: $('ai-vision-model').value.trim(),
       model: $('ai-model').value.trim(),
       apiKey: $('ai-apikey').value.trim()
     };
   }
+
+  function switchStudioPrimaryMode(mode) {
+    const isRig = mode !== 'classic';
+    $('rig-studio-root')?.classList.toggle('hidden', !isRig);
+    $('classic-studio-root')?.classList.toggle('hidden', isRig);
+    document.querySelectorAll('input[name="studio-primary-mode"]').forEach((r) => {
+      r.checked = r.value === (isRig ? 'rig' : 'classic');
+    });
+  }
+
+  document.querySelectorAll('input[name="studio-primary-mode"]').forEach((radio) => {
+    radio.addEventListener('change', (e) => switchStudioPrimaryMode(e.target.value));
+  });
+
+  const rigController = window.RigStudio?.createRigStudioController({
+    showToast,
+    readAiConfig: readAiConfigFromInputs,
+    onSaved: (res) => {
+      appState.customCharacters = res.customCharacters;
+      appState.settings = res.settings;
+      renderRoster();
+    }
+  });
 
   async function generateOneSlotWithAi(slotKey, customNote = '') {
     if (!selectedRefDataUrl) {

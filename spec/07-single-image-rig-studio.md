@@ -1,6 +1,6 @@
 # TapMate v3.0 单图智能 2D 骨骼宠物工坊需求文档（Single-Image Rig Studio）
 
-- **状态**: 已评审通过，实施中（Active）
+- **状态**: 已实现并发布 (v3.0.0)
 - **前置版本**: v2.2.1（提交 `fdbdb52`）
 - **取代文档**: `spec/06-full-expression-studio.md`（已废止）
 

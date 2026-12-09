@@ -13,6 +13,17 @@ contextBridge.exposeInMainWorld('settingsAPI', {
     ipcRenderer.on('settings:ai-progress', listener);
     return () => ipcRenderer.removeListener('settings:ai-progress', listener);
   },
+  detectSkeleton: (payload) => ipcRenderer.invoke('rig:detect-skeleton', payload),
+  getBgModelStatus: (modelId) => ipcRenderer.invoke('rig:bg-model-status', modelId),
+  downloadBgModel: (payload) => ipcRenderer.invoke('rig:bg-model-download', payload),
+  deleteBgModel: (modelId) => ipcRenderer.invoke('rig:bg-model-delete', modelId),
+  readBgModel: (modelId) => ipcRenderer.invoke('rig:read-bg-model', modelId),
+  onBgModelProgress: (cb) => {
+    const listener = (_event, info) => cb(info);
+    ipcRenderer.on('rig:bg-model-progress', listener);
+    return () => ipcRenderer.removeListener('rig:bg-model-progress', listener);
+  },
+  loadCharacterAssets: (id) => ipcRenderer.invoke('rig:load-character-assets', id),
   previewAction: (action) => ipcRenderer.send('settings:preview-action', action),
   switchCharacter: (id) => ipcRenderer.send('settings:switch-character', id),
   checkUpdate: (payload) => ipcRenderer.invoke('updater:check', payload),

@@ -13,19 +13,19 @@
         <div class="brand-badge">🐾</div>
         <div>
           <div class="brand-title">TapMate</div>
-          <div class="brand-sub">设置与宠物工坊 v2.2</div>
+          <div class="brand-sub">设置与宠物工坊 v3.0</div>
         </div>
       </div>
 
       <nav class="nav-list">
         <button class="nav-item active" data-tab="general">🎛️ 常规与互动</button>
         <button class="nav-item" data-tab="studio">🎨 宠物工坊</button>
-        <button class="nav-item" data-tab="ai">🤖 AI 生图配置</button>
+        <button class="nav-item" data-tab="ai">🤖 AI 视觉与生图</button>
       </nav>
 
       <div class="sidebar-tip">
         <div class="tip-title">使用小贴士</div>
-        <p>支持 AI 逐张补全或手动逐槽上传，每张素材均可单独审阅、微调重绘并在实时预览满意后再保存宠物。</p>
+        <p>只需上传 1 张人物图，自动抠图识骨并支持画笔修边、原图切臂或骨骼萌手切换，实时试玩满意即可保存上岗。</p>
       </div>
     </aside>
 
@@ -196,9 +196,21 @@
 
       <!-- Tab 2: 宠物工坊 -->
       <section class="tab-panel" id="tab-studio">
-        <header class="panel-header">
-          <h1>宠物工坊 v2.2 · 逐槽审阅与合体预览</h1>
-          <p>按角色原画独立补全 4 个核心部件（含专属双臂）及可选动作，逐张审阅重绘并在下方实时预览满意后再创建。</p>
+        <header class="panel-header studio-head-bar">
+          <div>
+            <h1>宠物工坊 v3.0 · 单图智能 2D 骨骼</h1>
+            <p>上传 1 张任意背景完整人物图，自动抠图识骨后 60fps 实时驱动全状态与双手，100% 保留原图画风零重绘。</p>
+          </div>
+          <div class="studio-mode-pills">
+            <label class="pill-option">
+              <input type="radio" name="studio-primary-mode" value="rig" checked />
+              <span>🦴 单图智能骨骼（推荐）</span>
+            </label>
+            <label class="pill-option">
+              <input type="radio" name="studio-primary-mode" value="classic" />
+              <span>📦 经典多图导入（兼容旧版）</span>
+            </label>
+          </div>
         </header>
 
         <div class="card">
@@ -206,6 +218,205 @@
           <div id="pet-roster" class="roster-grid"></div>
         </div>
 
+        <div id="rig-studio-root">
+          <div class="card">
+            <div class="card-head-row">
+              <h2>第 1 步：上传 1 张人物单图（免绿幕 · 免拆部件）</h2>
+              <span id="rig-pipeline-status" class="ver-badge">等待上传 1 张人物单图</span>
+            </div>
+
+            <div class="studio-layout">
+              <div class="upload-column">
+                <div id="rig-drop-zone" class="drop-zone">
+                  <img id="rig-ref-preview" class="ref-preview hidden" alt="人物单图预览" />
+                  <div id="rig-drop-placeholder" class="drop-placeholder">
+                    <div class="upload-icon">🖼️</div>
+                    <div class="upload-title">拖入 1 张完整人物图</div>
+                    <div class="upload-sub">支持半身/全身、纯色底或复杂背景，不重绘保持原画风</div>
+                  </div>
+                </div>
+                <div class="upload-actions">
+                  <button id="btn-rig-pick-file" type="button" class="btn secondary">选择人物图片...</button>
+                  <span id="rig-file-label" class="file-label">尚未选择人物图</span>
+                </div>
+              </div>
+
+              <div class="studio-form">
+                <div class="input-group">
+                  <label>宠物名称</label>
+                  <input type="text" id="rig-char-name" class="text-input" placeholder="例如：小狐狸 / 橘猫酱" maxlength="20" />
+                </div>
+
+                <div class="input-group">
+                  <label>登场问候语</label>
+                  <input type="text" id="rig-char-greeting" class="text-input" placeholder="今天也要一起加油哦~" maxlength="48" />
+                </div>
+
+                <div class="rig-bg-box">
+                  <div class="rig-bg-row">
+                    <span id="rig-bg-status" class="hint-text">正在检查本地轻量抠图模型状态...</span>
+                  </div>
+                  <div class="rig-bg-actions">
+                    <select id="rig-bg-model-select" class="select-input">
+                      <option value="u2netp">U2Net-Lite 轻量通用 (~4.4 MB)</option>
+                      <option value="modnet">MODNet 轻量发丝人像 (~6.3 MB)</option>
+                      <option value="silueta">Silueta 高精度通用 (~42.1 MB)</option>
+                    </select>
+                    <button id="btn-rig-bg-download" type="button" class="btn secondary btn-xs">⬇ 下载模型</button>
+                    <button id="btn-rig-bg-delete" type="button" class="btn danger btn-xs hidden">清理缓存</button>
+                  </div>
+                  <div id="rig-bg-progress" class="progress-track hidden">
+                    <div id="rig-bg-progress-bar" class="progress-bar" style="width: 0%"></div>
+                  </div>
+                </div>
+
+                <div class="ai-batch-bar">
+                  <div class="btn-group">
+                    <button id="btn-rig-auto-pipeline" type="button" class="btn primary" disabled>✨ 一键自动抠图 + 识骨</button>
+                    <button id="btn-rig-local-bg" type="button" class="btn secondary" disabled>✂️ 仅重置去背</button>
+                    <button id="btn-rig-detect-only" type="button" class="btn secondary" disabled>🎯 重新识骨</button>
+                  </div>
+                  <div class="hint-text">优先调用「AI 配置」的多模态视觉 API 精准定位 14 个关节；未填 Key 时自动启用本地启发式骨架，可直接在下方拖拽校准。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head-row">
+              <h2>第 2 步：骨架校准 &amp; 60fps 实时互动试玩</h2>
+              <div class="studio-mode-pills">
+                <label class="pill-option">
+                  <input type="radio" name="rig-edit-mode" value="simple" checked />
+                  <span>✨ 简易模式（拖拽关节即可）</span>
+                </label>
+                <label class="pill-option">
+                  <input type="radio" name="rig-edit-mode" value="fine" />
+                  <span>🖌️ 精细编辑（画笔修边与蒙皮）</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="rig-fine-toolbar" class="rig-fine-toolbar hidden">
+              <div class="btn-group">
+                <button type="button" class="btn secondary btn-xs active" data-fine-tool="joint">🎯 关节点精调</button>
+                <button type="button" class="btn secondary btn-xs" data-fine-tool="erase">🧹 抠图擦除</button>
+                <button type="button" class="btn secondary btn-xs" data-fine-tool="restore">🪄 抠图恢复</button>
+                <button type="button" class="btn secondary btn-xs" data-fine-tool="maskLeft">💪 左臂蒙皮</button>
+                <button type="button" class="btn secondary btn-xs" data-fine-tool="maskRight">⌨️ 右臂蒙皮</button>
+                <button type="button" class="btn secondary btn-xs" data-fine-tool="maskTorso">🧍 躯干画笔</button>
+              </div>
+              <div class="rig-fine-meta">
+                <label class="rig-brush-inline">
+                  <span>画笔: <strong id="val-rig-brush-size">14 px</strong></span>
+                  <input id="rig-brush-size" type="range" min="4" max="44" step="1" value="14" />
+                </label>
+                <div class="btn-group">
+                  <button type="button" class="btn secondary btn-xs active" data-rig-zoom="1">100%</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-zoom="1.5">150%</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-zoom="2">200%</button>
+                </div>
+                <button id="btn-rig-undo" type="button" class="btn secondary btn-xs" disabled>↩ 撤销 (Ctrl+Z)</button>
+                <button id="btn-rig-reset-mask" type="button" class="btn secondary btn-xs">↺ 重置切臂蒙皮</button>
+              </div>
+            </div>
+
+            <div class="rig-workbench-layout">
+              <div class="rig-canvas-col">
+                <div class="rig-stage-head">关节点校准画布（拖拽圆点微调）</div>
+                <div class="live-stage checkerboard">
+                  <canvas id="rig-edit-canvas" width="360" height="360"></canvas>
+                </div>
+              </div>
+
+              <div class="rig-preview-col">
+                <div class="rig-stage-head">实时交互试玩台（鼠标移入画布直接跟随）</div>
+                <div class="live-stage checkerboard">
+                  <canvas id="rig-preview-canvas" width="420" height="380"></canvas>
+                </div>
+                <div class="rig-preview-modes">
+                  <button type="button" class="btn secondary btn-xs active" data-rig-preview-mode="idle">😌 待机</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="typing">⌨️ 打字</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="clicking">🖱️ 点击</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="blink">😉 眨眼</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="yawn">🥱 哈欠</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="daze">😵 发呆</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="stretch">🙆 伸懒腰</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="lifted">🎈 拎起</button>
+                  <button type="button" class="btn secondary btn-xs" data-rig-preview-mode="wallPeek">👀 探头</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="rig-controls-grid">
+              <div class="tune-group">
+                <div class="tune-group-title">🦾 手臂驱动方式</div>
+                <div class="studio-mode-pills rig-arm-mode-pills">
+                  <label class="pill-option">
+                    <input type="radio" name="rig-arm-mode" value="cutout" checked />
+                    <span>原图分层切臂（100% 原画手）</span>
+                  </label>
+                  <label class="pill-option">
+                    <input type="radio" name="rig-arm-mode" value="procedural" />
+                    <span>自动取色骨骼萌手（抱胸/缺手救星）</span>
+                  </label>
+                </div>
+                <button id="btn-rig-resample-palette" type="button" class="btn secondary btn-xs" disabled>🎨 重新吸取服装与皮肤配色</button>
+              </div>
+
+              <div class="tune-group">
+                <div class="tune-group-title">📐 坐姿缩放与切臂范围</div>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>主体上下偏移</span>
+                    <span id="val-rig-offset-y">0 px</span>
+                  </div>
+                  <input id="rig-offset-y" type="range" min="-80" max="80" step="1" value="0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>主体大小缩放</span>
+                    <span id="val-rig-scale">100%</span>
+                  </div>
+                  <input id="rig-scale" type="range" min="0.65" max="1.50" step="0.02" value="1" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-label">
+                    <span>自动切臂胶囊宽度</span>
+                    <span id="val-rig-arm-width">13%</span>
+                  </div>
+                  <input id="rig-arm-width" type="range" min="0.06" max="0.24" step="0.01" value="0.13" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <details id="rig-overrides-details" class="optional-slots-wrap">
+              <summary>
+                <span>🧩 高阶扩展（可选）：单独上传覆盖表情/动作图（默认全由 2D 骨骼自动驱动）</span>
+                <span id="rig-overrides-count" class="ver-badge">0/6 已自定义覆盖</span>
+              </summary>
+              <input type="file" id="rig-override-file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+              <div id="rig-overrides-grid" class="rig-overrides-grid"></div>
+            </details>
+
+            <div class="rig-commit-bar">
+              <div class="rig-commit-info">
+                <div id="rig-editing-badge" class="ready-summary">请先在上方上传 1 张人物图片</div>
+                <label id="rig-save-as-wrap" class="hint-text hidden">
+                  <input type="checkbox" id="chk-rig-save-as-new" /> 另存为新宠物（不覆盖当前编辑角色）
+                </label>
+              </div>
+              <div class="commit-actions">
+                <button id="btn-rig-save" type="button" class="btn primary" disabled>✅ 确认并保存切换上岗</button>
+                <button id="btn-rig-clear" type="button" class="btn secondary">清空重来</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="classic-studio-root" class="hidden">
         <div class="card">
           <div class="card-head-row">
             <h2>第 1 步：选择工作流与基本信息</h2>
@@ -408,13 +619,14 @@
             </div>
           </div>
         </div>
+        </div>
       </section>
 
-      <!-- Tab 3: AI 生图配置 -->
+      <!-- Tab 3: AI 视觉与生图配置 -->
       <section class="tab-panel" id="tab-ai">
         <header class="panel-header">
-          <h1>AI 生图配置（可选）</h1>
-          <p>仅当你希望在「宠物工坊」使用 AI 精绘重绘全套多动作立绘时填写。凭据仅安全保存在本机用户配置中。</p>
+          <h1>AI 视觉识骨与生图配置（可选）</h1>
+          <p>用于「单图智能骨骼工坊」识别手绘/二次元人物的 14 个关节点与配色（极低消耗、仅导入时调用一次）。凭据仅保存在本机。</p>
         </header>
 
         <div class="card">
@@ -422,8 +634,8 @@
             <div class="input-group">
               <label>接口服务商</label>
               <select id="ai-provider" class="select-input">
-                <option value="gemini">Google Gemini（原生图像生成 / 编辑）</option>
-                <option value="openai">OpenAI 兼容接口（/images/edits）</option>
+                <option value="gemini">Google Gemini（多模态视觉 / 生图）</option>
+                <option value="openai">OpenAI 兼容接口（/chat/completions）</option>
               </select>
             </div>
 
@@ -433,7 +645,12 @@
             </div>
 
             <div class="input-group">
-              <label>模型名称</label>
+              <label>视觉识骨模型（留空自动选用 Gemini 2.5 Flash / GPT-4o mini）</label>
+              <input type="text" id="ai-vision-model" class="text-input" placeholder="例如 gemini-2.5-flash 或 gpt-4o-mini" />
+            </div>
+
+            <div class="input-group">
+              <label>经典多图重绘模型（仅旧版兼容模式使用）</label>
               <input type="text" id="ai-model" class="text-input" placeholder="Gemini 默认 gemini-2.5-flash-image，OpenAI 默认 gpt-image-1" />
             </div>
 
@@ -455,8 +672,10 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="../shared/rig2d-engine.js"></script>
   <script src="arm-recolor.js"></script>
   <script src="studio-preview.js"></script>
+  <script src="rig-studio.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

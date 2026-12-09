@@ -227,10 +227,16 @@ export function registerCustomCharacters(list = []) {
     }
     CUSTOM_CHARACTERS[item.id] = {
       ...item,
+      renderMode: item.renderMode === 'rig2d' ? 'rig2d' : 'sprites',
+      ...(item.rigData ? { rigData: item.rigData } : {}),
       builtin: false,
       anchors: baseAnchors
     };
   }
+}
+
+export function isRig2DCharacter(character) {
+  return Boolean(character && character.renderMode === 'rig2d' && character.rigData);
 }
 
 export function getAllCharacters() {
@@ -246,6 +252,9 @@ export function getCharacter(id) {
 }
 
 export function hasFullArmSprites(character, sprites) {
+  if (isRig2DCharacter(character)) {
+    return false;
+  }
   return Boolean(
     character?.anchors?.fullArms &&
     sprites?.armMouseIdle &&

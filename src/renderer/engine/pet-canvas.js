@@ -1,4 +1,4 @@
-import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, hasFullArmSprites, registerCustomCharacters } from '../config/characters.js';
+import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, hasFullArmSprites, isRig2DCharacter, registerCustomCharacters } from '../config/characters.js';
 import { KEY_ZONE_TARGETS } from '../config/keymap.js';
 import { Spring, clamp, easeOutCubic, lerp } from './spring.js';
 import { ParticleSystem } from './particles.js';
@@ -588,6 +588,8 @@ export class PetCanvasEngine {
     const baseChar = getCharacter(hoState ? hoState.outgoing?.id || this.characterId : this.characterId);
     const nextChar = hoState ? getCharacter(this.handover.toId) : null;
     const mode = this.stateMachine.mode;
+    const rig2DEngine = typeof window !== 'undefined' ? window.Rig2DEngine : null;
+    const isBaseRig2D = Boolean(!hoState && isRig2DCharacter(baseChar) && rig2DEngine);
 
     // 拖拽拎起 & 边缘挂壁探头独占全画布演出（隐藏桌面与工作双臂）
     if (!hoState && mode === 'DRAGGED') {
@@ -628,6 +630,26 @@ export class PetCanvasEngine {
     // 1. 角色渲染（正常态优先采用无垂臂 *_armless 底图以实现方案 B+C 跨桌沿前景臂衔接）
     let bodyOffsetX = 0;
     let bodyOffsetY = 0;
+    const mousePos = {
+      x: this.mouseX.value,
+      y: this.mouseY.value,
+      tilt: this.mouseTilt.value
+    };
+    const activeRigPose = isBaseRig2D
+      ? rig2DEngine.computeRigPose({
+          mode,
+          time: this.time,
+          mousePos,
+          keyStrikePulse: this.stateMachine.keyStrikePulse,
+          isKeyDown: this.stateMachine.pressedKeys.size > 0,
+          leftExtendedAmount: this.leftExtSpring.value,
+          clickPulse: this.stateMachine.clickPulse,
+          stretchProgress,
+          isHyper: this.stateMachine.isHyper,
+          expression: this.stateMachine.getExpression()
+        })
+      : null;
+
     if (hoState) {
       const clipSeat = hoState.phase !== 'exchange';
       if (hoState.outgoing) {
@@ -635,6 +657,28 @@ export class PetCanvasEngine {
       }
       if (hoState.incoming) {
         this._drawCharacterInstance(ctx, hoState.incoming, clipSeat);
+      }
+    } else if (isBaseRig2D) {
+      bodyOffsetX = mode === 'POKE' ? (Math.sin(this.time * 20) * (this.pokeBounce.value * 0.03) * 55) : 0;
+      bodyOffsetY = this.typeBounce.value * 0.14;
+      rig2DEngine.renderRig2DBody(ctx, {
+        character: baseChar,
+        sprites: this.images[this.characterId],
+        pose: activeRigPose,
+        bodyOffsetX,
+        bodyOffsetY,
+        clipToDesk: true,
+        mode,
+        expression: this.stateMachine.getExpression(),
+        time: this.time
+      });
+
+      if (mode === 'PAT') {
+        this._drawPatOverlay(ctx, baseChar);
+      } else if (mode === 'POKE') {
+        this._drawPokeOverlay(ctx);
+      } else if (mode === 'DIZZY') {
+        this._drawDizzyOverlay(ctx, baseChar);
       }
     } else {
       const breathSpeed = mode === 'IDLE_CALM' || mode === 'DOZE' ? 1.8 : (this.stateMachine.isHyper ? 5.2 : 2.8);
@@ -673,12 +717,7 @@ export class PetCanvasEngine {
       }
     }
 
-    // 2. 前景斜透视桌面 + 键盘 + 鼠标垫 + （兼容模式下独立鼠标）
-    const mousePos = {
-      x: this.mouseX.value,
-      y: this.mouseY.value,
-      tilt: this.mouseTilt.value
-    };
+    // 2. 前景斜透视桌面 + 键盘 + 鼠标垫 + （骨骼 / 兼容模式下独立鼠标）
     let hideMouse = false;
     if (!hoState) {
       hideMouse = hasFullArmSprites(baseChar, this.images[this.characterId]);
@@ -736,6 +775,23 @@ export class PetCanvasEngine {
           time: this.time
         });
       }
+    } else if (isBaseRig2D) {
+      rig2DEngine.renderRig2DArms(ctx, {
+        character: baseChar,
+        sprites: this.images[this.characterId],
+        pose: activeRigPose,
+        leftHandPos: { x: this.leftX.value, y: this.leftY.value },
+        leftExtendedAmount: this.leftExtSpring.value,
+        keyStrikePulse: this.stateMachine.keyStrikePulse,
+        mousePos,
+        mouseButtons: this.stateMachine.mouseButtons,
+        hideWorkingArms: stretchProgress > 0.01,
+        bodyOffsetX,
+        bodyOffsetY,
+        clickPulse: this.stateMachine.clickPulse,
+        time: this.time,
+        mode
+      });
     } else {
       renderArms(ctx, {
         character: getCharacter(this.characterId),
@@ -781,7 +837,7 @@ export class PetCanvasEngine {
 
   _drawLiftedState(ctx, char) {
     const sprites = this.images[char.id];
-    const liftedImg = sprites?.lifted || sprites?.neutral;
+    const liftedImg = sprites?.lifted || (isRig2DCharacter(char) ? (sprites?.rigSource || sprites?.rigTorso || sprites?.neutral) : sprites?.neutral);
     if (!liftedImg) return;
 
     const swing = this.dragSwing.value + Math.sin(this.time * 4.5) * 0.045;
@@ -866,7 +922,9 @@ export class PetCanvasEngine {
       ctx.restore();
     } else {
       // 自定义角色未提供 wallPeek 时的兜底探头
-      const bodyImg = sprites.neutral;
+      const bodyImg = isRig2DCharacter(char)
+        ? (sprites.rigSource || sprites.rigTorso || sprites.neutral)
+        : sprites.neutral;
       if (bodyImg) {
         const wallX = isRight ? LOGICAL_WIDTH : 0;
         const dir = isRight ? -1 : 1;
@@ -1040,6 +1098,23 @@ export class PetCanvasEngine {
     const cfg = getCharacter(inst.id);
     const sprites = this.images[inst.id];
     if (!sprites) return;
+
+    const rig2DEngine = typeof window !== 'undefined' ? window.Rig2DEngine : null;
+    if (isRig2DCharacter(cfg) && rig2DEngine) {
+      ctx.save();
+      ctx.globalAlpha = inst.alpha ?? 1;
+      rig2DEngine.renderRig2DBody(ctx, {
+        character: cfg,
+        sprites,
+        bodyOffsetX: inst.offsetX || 0,
+        bodyOffsetY: inst.offsetY || 0,
+        clipToDesk,
+        expression: inst.expression || 'neutral',
+        time: this.time
+      });
+      ctx.restore();
+      return;
+    }
 
     const armlessMap = {
       neutral: 'neutralArmless',

@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { normalizeRigData } = require('../shared/rig2d-engine');
 
 const SAFE_ID_RE = /^[a-z0-9_-]{1,40}$/;
 const SAFE_FILE_RE = /^[a-zA-Z0-9_-]{1,64}\.png$/;
@@ -111,10 +112,33 @@ class CharacterStore {
         createdAt: entry.createdAt || stamp,
         updatedAt: stamp,
         theme: entry.theme || {},
+        renderMode: entry.renderMode === 'rig2d' ? 'rig2d' : 'sprites',
+        ...(entry.rigData ? { rigData: entry.rigData } : {}),
         anchors: entry.anchors || undefined,
         assets
       };
     });
+  }
+
+  readCharacterAssetDataUrls(id) {
+    const validId = this.validateId(id);
+    const manifest = this._readManifestRaw();
+    const entry = manifest.characters.find((c) => c.id === validId);
+    if (!entry) {
+      throw new Error(`找不到自定义角色: ${validId}`);
+    }
+    const result = {};
+    for (const [assetKey, fileName] of Object.entries(entry.files || {})) {
+      const resolved = this.resolveCustomAssetPath(validId, fileName);
+      if (resolved && fs.existsSync(resolved)) {
+        const b64 = fs.readFileSync(resolved).toString('base64');
+        result[assetKey] = `data:image/png;base64,${b64}`;
+      }
+    }
+    return {
+      character: this.listCustomCharacters().find((c) => c.id === validId),
+      dataUrls: result
+    };
   }
 
   saveCustomCharacter(payload = {}) {
@@ -123,13 +147,23 @@ class CharacterStore {
     const name = String(payload.name || '我的桌宠').trim().slice(0, 24) || '我的桌宠';
     const greeting = String(payload.greeting || '咕噜~ 新伙伴来报到啦！').trim().slice(0, 60);
     const farewell = String(payload.farewell || '下班去喝奶茶咯~').trim().slice(0, 60);
+    const renderMode = payload.renderMode === 'rig2d' ? 'rig2d' : 'sprites';
     const images = { ...(payload.images || {}) };
 
-    if (!images.neutral && !images.neutralArmless) {
-      throw new Error('自定义角色必须提供基础坐姿立绘 (neutral 或 neutralArmless)');
-    }
-    if (!images.neutral && images.neutralArmless) {
-      images.neutral = images.neutralArmless;
+    if (renderMode === 'rig2d') {
+      if (!images.rigSource && !images.rigTorso && !images.neutral) {
+        throw new Error('2D 骨骼角色必须提供原图或躯干图层 (rigSource 或 rigTorso)');
+      }
+      if (!images.neutral) {
+        images.neutral = images.rigSource || images.rigTorso;
+      }
+    } else {
+      if (!images.neutral && !images.neutralArmless) {
+        throw new Error('自定义角色必须提供基础坐姿立绘 (neutral 或 neutralArmless)');
+      }
+      if (!images.neutral && images.neutralArmless) {
+        images.neutral = images.neutralArmless;
+      }
     }
 
     const charDir = path.resolve(this.getBaseDir(), id);
@@ -159,7 +193,13 @@ class CharacterStore {
       'armMouseIdle',
       'armMouseClick',
       'armTypeHover',
-      'armTypeTap'
+      'armTypeTap',
+      'accessory',
+      'rigSource',
+      'rigTorso',
+      'rigLeftArm',
+      'rigRightArm',
+      'rigArmMask'
     ];
 
     const files = {};
@@ -177,6 +217,7 @@ class CharacterStore {
     const manifest = this._readManifestRaw();
     const existingIdx = manifest.characters.findIndex((c) => c.id === id);
     const sanitizedAnchors = sanitizeCustomAnchors(payload.anchors);
+    const sanitizedRigData = renderMode === 'rig2d' ? normalizeRigData(payload.rigData || {}) : null;
     const record = {
       id,
       name,
@@ -185,6 +226,8 @@ class CharacterStore {
       createdAt: existingIdx >= 0 ? (manifest.characters[existingIdx].createdAt || now) : now,
       updatedAt: now,
       theme: payload.theme || {},
+      renderMode,
+      ...(sanitizedRigData ? { rigData: sanitizedRigData } : {}),
       ...(sanitizedAnchors ? { anchors: sanitizedAnchors } : {}),
       files
     };

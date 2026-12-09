@@ -945,3 +945,184 @@ input[type="checkbox"] {
   font-weight: 700;
   color: #1e293b;
 }
+
+/* v3.0 单图智能 2D 骨骼工坊样式 */
+.studio-head-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.rig-bg-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rig-bg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rig-bg-actions .select-input {
+  flex: 1;
+  min-width: 190px;
+}
+
+.rig-fine-toolbar {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.rig-fine-toolbar .btn.active,
+.rig-preview-modes .btn.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.rig-fine-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.rig-brush-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.rig-brush-inline input[type="range"] {
+  width: 110px;
+  accent-color: var(--primary);
+}
+
+.rig-workbench-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(280px, 1.15fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.rig-workbench-layout .live-stage {
+  height: auto;
+  padding: 6px;
+}
+
+.rig-arm-mode-pills {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.rig-canvas-col,
+.rig-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rig-stage-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+
+#rig-edit-canvas,
+#rig-preview-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.rig-preview-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rig-controls-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.rig-overrides-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.rig-override-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rig-override-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.rig-override-thumb {
+  height: 82px;
+  font-size: 11px;
+  color: #64748b;
+  text-align: center;
+  padding: 4px;
+}
+
+.rig-override-thumb img {
+  max-height: 74px;
+  max-width: 100%;
+}
+
+.rig-override-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.rig-commit-bar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.rig-commit-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}

@@ -5,6 +5,8 @@ const { InputBridge } = require('./input-bridge');
 const { createTrayManager } = require('./tray');
 const { CharacterStore } = require('./character-store');
 const { generateCustomPetAssets, generateSingleSlotAsset } = require('./ai-pet-generator');
+const { detectSkeletonWithVision } = require('./rig-vision');
+const { BgModelManager } = require('./bg-remover');
 const { AppUpdater } = require('./auto-updater');
 
 const BASE_WIDTH = 420;
@@ -24,6 +26,7 @@ const DEFAULT_AI_CONFIG = {
   provider: 'gemini',
   endpoint: '',
   model: 'gemini-2.5-flash-image',
+  visionModel: '',
   apiKey: ''
 };
 
@@ -66,6 +69,7 @@ let settings = {
 let lastIgnoreState = null;
 
 const characterStore = new CharacterStore();
+const bgModelManager = new BgModelManager();
 const appUpdater = new AppUpdater({
   currentVersion: app ? app.getVersion() : require('../../package.json').version,
   isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE)
@@ -618,6 +622,46 @@ function registerIpc() {
       customNote: payload.customNote || '',
       aiConfig: aiCfg
     });
+  });
+
+  // v3.0 单图骨骼识别与本地轻量抠图模型 IPC
+  ipcMain.handle('rig:detect-skeleton', async (_event, payload = {}) => {
+    const aiCfg = { ...settings.aiConfig, ...(payload.aiConfig || {}) };
+    return detectSkeletonWithVision({
+      imageDataUrl: payload.imageDataUrl,
+      aiConfig: aiCfg
+    });
+  });
+
+  ipcMain.handle('rig:bg-model-status', (_event, modelId = null) => {
+    return bgModelManager.getModelStatus(modelId);
+  });
+
+  ipcMain.handle('rig:bg-model-download', async (event, payload = {}) => {
+    const mirror = typeof payload.mirrorPrefix === 'string' ? payload.mirrorPrefix : settings.updateMirror;
+    return bgModelManager.downloadModel({
+      modelId: payload.modelId || 'u2netp',
+      mirrorPrefix: mirror,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('rig:bg-model-progress', info);
+        }
+      }
+    });
+  });
+
+  ipcMain.handle('rig:bg-model-delete', (_event, modelId = 'u2netp') => {
+    bgModelManager.deleteModel(modelId);
+    return bgModelManager.getModelStatus();
+  });
+
+  ipcMain.handle('rig:read-bg-model', (_event, modelId = 'u2netp') => {
+    const buf = bgModelManager.readModelBytes(modelId);
+    return new Uint8Array(buf);
+  });
+
+  ipcMain.handle('rig:load-character-assets', (_event, id) => {
+    return characterStore.readCharacterAssetDataUrls(id);
   });
 
   // 内置 GitHub Releases 更新器 IPC
