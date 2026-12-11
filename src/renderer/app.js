@@ -52,8 +52,13 @@ async function bootstrap() {
     });
 
     if (window.petAPI.onCustomCharacters) {
-      window.petAPI.onCustomCharacters((chars) => {
-        engine.loadAssets(chars);
+      window.petAPI.onCustomCharacters(async (payload) => {
+        const chars = Array.isArray(payload) ? payload : (payload?.characters || []);
+        const activateId = !Array.isArray(payload) ? payload?.activateId : null;
+        await engine.loadAssets(chars);
+        if (activateId) {
+          engine.startHandover(activateId);
+        }
       });
     }
 

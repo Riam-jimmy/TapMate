@@ -1,6 +1,7 @@
 const { JOINT_KEYS, normalizeRigData } = require('../shared/rig2d-engine');
 
 const VISION_SKELETON_PROMPT = `Analyze the 2D character illustration (anime, chibi, Q-version, hand-drawn, or illustration) and output ONLY valid JSON (no markdown fences, no commentary) describing normalized [0.0, 1.0] coordinates for a 2D desktop pet rig.
+IMPORTANT: The input image has a semi-transparent 10x10 coordinate ruler grid overlaid at steps 0.1, 0.2, ... 0.9 along X (left-to-right) and Y (top-to-bottom). Read the EXACT grid coordinate lines passing through each body landmark instead of guessing rough center values!
 Note on left/right naming (screen-space):
 - "leftEye" is viewer's LEFT side (smaller x); "rightEye" is viewer's RIGHT side (larger x).
 - "leftArmShoulder/Elbow/Wrist" is the arm on the VIEWER'S LEFT side of the canvas (the desk mouse arm).

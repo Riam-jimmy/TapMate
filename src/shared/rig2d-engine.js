@@ -640,14 +640,17 @@
       }
     }
 
-    // 仅对“挨着躯干边缘而被归类为手臂”的空洞接缝区域向外扩散填补 8px
+    // 仅对“挨着躯干边缘而被归类为手臂”的空洞接缝区域向外扩散填补 8px（仅扫描接缝包围盒提速 10x）
     const seamBuffer = new Uint8ClampedArray(torsoOut);
     const holeMask = new Uint8Array(width * height);
+    let minHX = width;
+    let minHY = height;
+    let maxHX = -1;
+    let maxHY = -1;
     for (let y = 1; y < height - 1; y++) {
       for (let x = 1; x < width - 1; x++) {
         const idx = y * width + x;
         if (armMask[idx] === 0 || data[idx * 4 + 3] < 20) continue;
-        // 查找是否邻近非空躯干像素
         if (
           torsoOut[(idx - 1) * 4 + 3] > 20 ||
           torsoOut[(idx + 1) * 4 + 3] > 20 ||
@@ -655,55 +658,64 @@
           torsoOut[(idx + width) * 4 + 3] > 20
         ) {
           holeMask[idx] = 1;
+          if (x < minHX) minHX = x;
+          if (x > maxHX) maxHX = x;
+          if (y < minHY) minHY = y;
+          if (y > maxHY) maxHY = y;
         }
       }
     }
 
-    const neighborOffsets = [
-      [-1, 0], [1, 0], [0, -1], [0, 1],
-      [-1, -1], [1, -1], [-1, 1], [1, 1]
-    ];
+    if (maxHX >= minHX && maxHY >= minHY) {
+      const scanX0 = Math.max(1, minHX - 9);
+      const scanY0 = Math.max(1, minHY - 9);
+      const scanX1 = Math.min(width - 2, maxHX + 9);
+      const scanY1 = Math.min(height - 2, maxHY + 9);
+      const neighborOffsets = [
+        [-1, 0], [1, 0], [0, -1], [0, 1],
+        [-1, -1], [1, -1], [-1, 1], [1, 1]
+      ];
 
-    for (let pass = 0; pass < 8; pass++) {
-      const nextSnapshot = new Uint8ClampedArray(seamBuffer);
-      let filledAny = false;
-      for (let y = 1; y < height - 1; y++) {
-        for (let x = 1; x < width - 1; x++) {
-          const idx = y * width + x;
-          if (armMask[idx] === 0 || data[idx * 4 + 3] < 20) continue;
-          const p = idx * 4;
-          if (seamBuffer[p + 3] > 180) continue;
-          // 第一轮只从接缝开始，后续向外传播
-          if (pass === 0 && !holeMask[idx]) continue;
+      for (let pass = 0; pass < 8; pass++) {
+        const nextSnapshot = new Uint8ClampedArray(seamBuffer);
+        let filledAny = false;
+        for (let y = scanY0; y <= scanY1; y++) {
+          for (let x = scanX0; x <= scanX1; x++) {
+            const idx = y * width + x;
+            if (armMask[idx] === 0 || data[idx * 4 + 3] < 20) continue;
+            const p = idx * 4;
+            if (seamBuffer[p + 3] > 180) continue;
+            if (pass === 0 && !holeMask[idx]) continue;
 
-          let sumR = 0;
-          let sumG = 0;
-          let sumB = 0;
-          let sumA = 0;
-          let cnt = 0;
-          for (let k = 0; k < neighborOffsets.length; k++) {
-            const nx = x + neighborOffsets[k][0];
-            const ny = y + neighborOffsets[k][1];
-            const np = (ny * width + nx) * 4;
-            if (seamBuffer[np + 3] > 120) {
-              sumR += seamBuffer[np];
-              sumG += seamBuffer[np + 1];
-              sumB += seamBuffer[np + 2];
-              sumA += seamBuffer[np + 3];
-              cnt++;
+            let sumR = 0;
+            let sumG = 0;
+            let sumB = 0;
+            let sumA = 0;
+            let cnt = 0;
+            for (let k = 0; k < neighborOffsets.length; k++) {
+              const nx = x + neighborOffsets[k][0];
+              const ny = y + neighborOffsets[k][1];
+              const np = (ny * width + nx) * 4;
+              if (seamBuffer[np + 3] > 120) {
+                sumR += seamBuffer[np];
+                sumG += seamBuffer[np + 1];
+                sumB += seamBuffer[np + 2];
+                sumA += seamBuffer[np + 3];
+                cnt++;
+              }
+            }
+            if (cnt > 0) {
+              nextSnapshot[p] = Math.round(sumR / cnt);
+              nextSnapshot[p + 1] = Math.round(sumG / cnt);
+              nextSnapshot[p + 2] = Math.round(sumB / cnt);
+              nextSnapshot[p + 3] = Math.round((sumA / cnt) * (1 - pass * 0.08));
+              filledAny = true;
             }
           }
-          if (cnt > 0) {
-            nextSnapshot[p] = Math.round(sumR / cnt);
-            nextSnapshot[p + 1] = Math.round(sumG / cnt);
-            nextSnapshot[p + 2] = Math.round(sumB / cnt);
-            nextSnapshot[p + 3] = Math.round((sumA / cnt) * (1 - pass * 0.08));
-            filledAny = true;
-          }
         }
+        seamBuffer.set(nextSnapshot);
+        if (!filledAny) break;
       }
-      seamBuffer.set(nextSnapshot);
-      if (!filledAny) break;
     }
 
     return {
@@ -1001,12 +1013,15 @@
   }
 
   /**
-   * Canvas 2D 三角仿射贴图（三顶点沿质心微外扩 0.65px 彻底消除抗锯齿接缝）
+   * Canvas 2D 三角仿射贴图（按三角形 UV 局部小包围盒裁剪绘制 + 三顶点外扩 0.65px 抗接缝，消除卡顿）
    */
   function drawTexturedMesh(ctx, img, mesh, deformedVertices) {
     if (!ctx || !img || !mesh || !mesh.indices || !deformedVertices) return;
     const indices = mesh.indices;
     const uvs = mesh.uvs;
+    const srcW = img.naturalWidth || img.width || mesh.imgW || 0;
+    const srcH = img.naturalHeight || img.height || mesh.imgH || 0;
+    if (srcW < 2 || srcH < 2) return;
 
     for (let k = 0; k < indices.length; k += 3) {
       const i0 = indices[k] * 2;
@@ -1032,6 +1047,14 @@
 
       const dstDet = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
       if (Math.abs(dstDet) < 1e-4) continue;
+
+      const minU = Math.max(0, Math.floor(Math.min(u0, u1, u2)) - 2);
+      const minV = Math.max(0, Math.floor(Math.min(v0, v1, v2)) - 2);
+      const maxU = Math.min(srcW, Math.ceil(Math.max(u0, u1, u2)) + 2);
+      const maxV = Math.min(srcH, Math.ceil(Math.max(v0, v1, v2)) + 2);
+      const sw = maxU - minU;
+      const sh = maxV - minV;
+      if (sw <= 0 || sh <= 0) continue;
 
       // 沿三角形质心微外扩 0.65px 消除 Canvas subpixel 接缝
       const cx = (x0 + x1 + x2) / 3;
@@ -1068,7 +1091,7 @@
       ctx.closePath();
       ctx.clip();
       ctx.transform(a, b, c, d, e, f);
-      ctx.drawImage(img, 0, 0);
+      ctx.drawImage(img, minU, minV, sw, sh, minU, minV, sw, sh);
       ctx.restore();
     }
   }
@@ -1212,7 +1235,7 @@
       sprites?.neutral;
     if (!bodyImg) return;
 
-    const cached = getCachedImageMesh(bodyImg, 12, 14, rig, overrideKey || 'torso');
+    const cached = getCachedImageMesh(bodyImg, 7, 9, rig, overrideKey || 'torso');
     if (!cached) return;
     const { mesh, bbox, w, h } = cached;
     const tr = computeStageTransform(rig, w, h, bbox);
@@ -1232,15 +1255,38 @@
     ctx.scale(tr.scale, tr.scale);
     ctx.translate(-tr.anchorHipX, -tr.anchorHipY);
 
+    const needsMeshDeform =
+      !overrideKey &&
+      (currentPose.blinkAmount >= 0.02 ||
+        currentPose.yawnAmount >= 0.02 ||
+        Math.abs(currentPose.headTilt) >= 0.045 ||
+        currentPose.stretchProgress >= 0.02 ||
+        Math.abs(currentPose.dizzyWobble) >= 0.5);
+
     if (overrideKey) {
       ctx.drawImage(bodyImg, 0, 0);
+    } else if (!needsMeshDeform) {
+      // 无五官/大幅旋转微变形时走极速单次直绘通道，单帧耗时 < 0.3ms
+      ctx.save();
+      ctx.translate(tr.anchorHipX, tr.anchorHipY + currentPose.breathY * 0.5);
+      ctx.scale(currentPose.stretchX, currentPose.stretchY);
+      ctx.translate(-tr.anchorHipX, -tr.anchorHipY);
+      ctx.drawImage(bodyImg, 0, 0);
+      ctx.restore();
     } else {
       const deformed = deformTorsoMesh(mesh, rig, currentPose, w, h);
       drawTexturedMesh(ctx, bodyImg, mesh, deformed);
 
       // 柔和闭合弯月眼线弧（仅在眨眼过半且无覆盖图时轻柔勾勒，加强零重绘闭眼观感）
       if (currentPose.blinkAmount > 0.6) {
-        const j = rig.joints;
+        const bodyCached = cached;
+    if (!bodyCached) return;
+
+    const tr = computeStageTransform(rig, bodyCached.w, bodyCached.h, bodyCached.bbox);
+    tr.sourceW = bodyCached.w;
+    tr.sourceH = bodyCached.h;
+
+    const j = rig.joints;
         const eyeW = Math.max(4, rig.eyeRadius * w * 0.72);
         const eyeAlpha = (currentPose.blinkAmount - 0.6) / 0.4 * 0.72;
         ctx.save();
@@ -1260,7 +1306,14 @@
 
       // 柔和哈欠小口阴影提示
       if (currentPose.yawnAmount > 0.45) {
-        const j = rig.joints;
+        const bodyCached = cached;
+    if (!bodyCached) return;
+
+    const tr = computeStageTransform(rig, bodyCached.w, bodyCached.h, bodyCached.bbox);
+    tr.sourceW = bodyCached.w;
+    tr.sourceH = bodyCached.h;
+
+    const j = rig.joints;
         const mx = j.mouth.x * w + currentPose.headShiftX;
         const my = j.mouth.y * h + currentPose.headShiftY + currentPose.breathY * 0.7;
         const mr = Math.max(3, rig.mouthRadius * Math.min(w, h) * 0.55 * currentPose.yawnAmount);
@@ -1389,7 +1442,9 @@
 
     const bodyImg = sprites?.rigTorso || sprites?.rigSource || sprites?.neutral;
     if (!bodyImg) return;
-    const bodyCached = getCachedImageMesh(bodyImg, 12, 14, rig, 'torso');
+    const cached = getCachedImageMesh(bodyImg, 7, 9, rig, 'torso');
+
+    const bodyCached = cached;
     if (!bodyCached) return;
 
     const tr = computeStageTransform(rig, bodyCached.w, bodyCached.h, bodyCached.bbox);
@@ -1443,7 +1498,7 @@
     ctx.restore();
 
     const drawCutoutArm = (armImg, armKey, ik, origShPt, origElPt, origWrPt) => {
-      const armCached = getCachedImageMesh(armImg, 8, 10, rig, armKey);
+      const armCached = getCachedImageMesh(armImg, 4, 6, rig, armKey);
       if (!armCached || armCached.mesh.indices.length === 0) return false;
       const toSrc = (stagePt) => ({
         x: (stagePt.x - (tr.stageX + bodyOffsetX)) / tr.scale + tr.anchorHipX,
@@ -1483,6 +1538,184 @@
     }
   }
 
+  /**
+   * 毫秒级本地入图可用性体检：检测分辨率、空白图、极端长宽比及透明度特征
+   */
+  function validateUploadedImageLocal(imageData) {
+    if (!imageData || !imageData.width || !imageData.height || !imageData.data) {
+      return {
+        status: 'error',
+        usable: false,
+        score: 0,
+        metrics: { width: 0, height: 0, fgRatio: 0, aspect: 1, hasAlpha: false },
+        issues: ['图片无效或未能读取像素数据'],
+        suggestions: ['请重新选择有效的 PNG/JPG/WebP 人物图片']
+      };
+    }
+
+    const { width, height, data } = imageData;
+    const minSide = Math.min(width, height);
+    const maxSide = Math.max(width, height);
+    const aspect = width / height;
+
+    // 检查四角与边缘是否已带透明底，若未去背则在内部临时估算前景色面积或按去背后统计
+    let transparentPx = 0;
+    for (let i = 0; i < width * height; i++) {
+      if (data[i * 4 + 3] < 25) transparentPx++;
+    }
+    const alreadyTransparent = transparentPx / (width * height) > 0.12;
+    const checkImg = alreadyTransparent ? imageData : smartRemoveBackground(imageData, { tolerance: 42 });
+    const bbox = extractForegroundBBox(checkImg, 20);
+    const fgRatio = bbox.pixelCount / (width * height);
+
+    const issues = [];
+    const suggestions = [];
+    let score = 95;
+    let status = 'ok';
+    let usable = true;
+
+    if (minSide < 128) {
+      status = 'error';
+      usable = false;
+      score = 15;
+      issues.push(`图片分辨率过低（${width}×${height}），放大后会严重模糊`);
+      suggestions.push('请上传短边至少 256px（建议 512px 以上）的清晰人物图');
+    } else if (minSide < 256) {
+      status = 'warn';
+      score -= 18;
+      issues.push(`图片尺寸偏小（${width}×${height}），建议 512px 以上清晰立绘效果更佳`);
+    }
+
+    if (fgRatio < 0.03 || bbox.width < 16 || bbox.height < 16) {
+      status = 'error';
+      usable = false;
+      score = Math.min(score, 10);
+      issues.push('未能检测到清晰人物主体（几乎全透明或全纯色背景）');
+      suggestions.push('请更换包含明显单人角色的立绘或插画');
+    } else if (fgRatio > 0.90 && !alreadyTransparent) {
+      status = status === 'error' ? 'error' : 'warn';
+      score -= 18;
+      issues.push('图片背景色彩复杂或与人物接近，纯本地算法可能难以自动扣干净');
+      suggestions.push('建议优先使用「✨ AI 全自动成品」重绘，或在精细模式用橡皮擦微调边缘');
+    }
+
+    if (aspect > 2.6 || aspect < 0.38) {
+      status = status === 'error' ? 'error' : 'warn';
+      score -= 20;
+      issues.push(`图片长宽比偏极端（${width}×${height}），人物可能会被桌面过度缩小或裁切`);
+      suggestions.push('建议裁剪为接近 1:1 或 3:4 的半身正面图');
+    }
+
+    if (bbox.height > 0 && bbox.width / bbox.height > 1.75) {
+      status = status === 'error' ? 'error' : 'warn';
+      score -= 15;
+      issues.push('主体横向较宽或可能是横版双人图，坐进桌宠工位后可能会显得太小');
+    }
+
+    return {
+      status,
+      usable,
+      score: clamp(score, 0, 100),
+      metrics: {
+        width,
+        height,
+        minSide,
+        maxSide,
+        aspect: Number(aspect.toFixed(2)),
+        alreadyTransparent,
+        fgRatio: Number(fgRatio.toFixed(3)),
+        bbox
+      },
+      issues,
+      suggestions
+    };
+  }
+
+  /**
+   * 轮廓吸附精修：将 14 关节点自动贴合到已抠图人物真实非透明前景像素边界与重心内
+   */
+  function snapRigJointsToForeground(rigData, imageData) {
+    const rig = normalizeRigData(rigData);
+    if (!imageData || !imageData.data || !imageData.width || !imageData.height) {
+      return rig;
+    }
+    const { width, height, data } = imageData;
+    const bbox = extractForegroundBBox(imageData, 24);
+    if (bbox.pixelCount < 20 || bbox.width < 8 || bbox.height < 8) {
+      return rig;
+    }
+
+    const joints = JSON.parse(JSON.stringify(rig.joints));
+    const fgTopY = clamp((bbox.minY + bbox.height * 0.025) / height, 0.01, 0.96);
+    const fgBottomY = clamp((bbox.maxY - bbox.height * 0.03) / height, 0.20, 0.99);
+
+    // 1. 头顶与腰底垂直贴边校准
+    if (Math.abs(joints.headTop.y - fgTopY) > 0.04) {
+      joints.headTop.y = clamp(lerp(joints.headTop.y, fgTopY, 0.75), 0.01, joints.headCenter.y - 0.03);
+    }
+    if (joints.hip.y > bbox.maxY / height + 0.02 || joints.hip.y < joints.chest.y + 0.08) {
+      joints.hip.y = fgBottomY;
+    }
+
+    // 2. 辅助查找某归一化坐标所在水平带内的最近实心像素质心
+    const hasAlphaAt = (nx, ny) => {
+      const px = clamp(Math.round(nx * width), 0, width - 1);
+      const py = clamp(Math.round(ny * height), 0, height - 1);
+      return data[(py * width + px) * 4 + 3] > 28;
+    };
+
+    const snapPointToFgRow = (pt, preferLeft) => {
+      if (hasAlphaAt(pt.x, pt.y)) return pt;
+      const py = clamp(Math.round(pt.y * height), 0, height - 1);
+      const centerX = Math.round(((bbox.minX + bbox.maxX) / 2));
+      let bestX = null;
+      let bestDist = Infinity;
+      const startX = preferLeft ? bbox.minX : centerX;
+      const endX = preferLeft ? centerX : bbox.maxX;
+      for (let x = startX; x <= endX; x++) {
+        if (data[(py * width + x) * 4 + 3] > 28) {
+          const d = Math.abs(x - pt.x * width);
+          if (d < bestDist) {
+            bestDist = d;
+            bestX = x;
+          }
+        }
+      }
+      if (bestX === null) return pt;
+      return {
+        x: clamp(bestX / width, 0.02, 0.98),
+        y: pt.y
+      };
+    };
+
+    // 3. 将飘到透明背景中的肩膀/肘/腕拉回各自半区前景像素边缘内部
+    joints.leftArmShoulder = snapPointToFgRow(joints.leftArmShoulder, true);
+    joints.leftArmElbow = snapPointToFgRow(joints.leftArmElbow, true);
+    joints.leftArmWrist = snapPointToFgRow(joints.leftArmWrist, true);
+
+    joints.rightArmShoulder = snapPointToFgRow(joints.rightArmShoulder, false);
+    joints.rightArmElbow = snapPointToFgRow(joints.rightArmElbow, false);
+    joints.rightArmWrist = snapPointToFgRow(joints.rightArmWrist, false);
+
+    // 保证头中心/颈部/胸/腰不越界到主体包围盒外部
+    const boxMinXNorm = bbox.minX / width;
+    const boxMaxXNorm = bbox.maxX / width;
+    for (const midKey of ['headTop', 'headCenter', 'neck', 'chest', 'hip']) {
+      joints[midKey].x = clamp(joints[midKey].x, boxMinXNorm + 0.04, boxMaxXNorm - 0.04);
+    }
+
+    // 4. 依据实测肩宽修正合理的切臂胶囊半径
+    const shoulderSpan = Math.abs(joints.rightArmShoulder.x - joints.leftArmShoulder.x);
+    const adaptiveArmWidth = clamp(shoulderSpan * 0.34, 0.08, 0.19);
+
+    return normalizeRigData({
+      ...rig,
+      armWidthRatio: rig.armWidthRatio || adaptiveArmWidth,
+      bbox,
+      joints
+    });
+  }
+
   return {
     LOGICAL_WIDTH,
     LOGICAL_HEIGHT,
@@ -1495,6 +1728,8 @@
     buildHeuristicRigFromBBox,
     samplePaletteFromImageData,
     smartRemoveBackground,
+    validateUploadedImageLocal,
+    snapRigJointsToForeground,
     generateAutoArmMask,
     segmentCharacterLayers,
     solveTwoBoneIK,

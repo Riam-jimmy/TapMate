@@ -19,6 +19,8 @@ const {
   deformTorsoMesh,
   deformArmMesh,
   computeRigPose,
+  validateUploadedImageLocal,
+  snapRigJointsToForeground,
   createImageData
 } = Rig2DEngine;
 
@@ -229,4 +231,44 @@ test('buildGridMesh、deformTorsoMesh 与 deformArmMesh 正确变形躯干与眼
   for (let i = 0; i < deformedArm.length; i++) {
     assert.ok(Number.isFinite(deformedArm[i]));
   }
+});
+
+test('validateUploadedImageLocal 准确拦截过小/空白图并放行清晰人物图', () => {
+  const tiny = createImageData(64, 64);
+  fillRect(tiny, 10, 10, 50, 50, 120, 140, 200, 255);
+  const resTiny = validateUploadedImageLocal(tiny);
+  assert.equal(resTiny.usable, false);
+  assert.equal(resTiny.status, 'error');
+
+  const blank = createImageData(300, 300);
+  const resBlank = validateUploadedImageLocal(blank);
+  assert.equal(resBlank.usable, false);
+
+  const good = createImageData(320, 320);
+  fillRect(good, 0, 0, 319, 319, 255, 255, 255, 255);
+  fillRect(good, 80, 30, 240, 290, 90, 120, 210, 255);
+  const resGood = validateUploadedImageLocal(good);
+  assert.equal(resGood.usable, true);
+  assert.equal(resGood.status, 'ok');
+});
+
+test('snapRigJointsToForeground 自动将漂移出背景外的关节点吸附回前景轮廓内', () => {
+  const w = 100;
+  const h = 100;
+  const img = createImageData(w, h);
+  // 人物实际站在 x=[25..74], y=[15..88]
+  fillRect(img, 25, 15, 74, 88, 110, 150, 220, 255);
+
+  const drifted = normalizeRigData({
+    joints: {
+      headTop: { x: 0.5, y: 0.02 },
+      leftArmWrist: { x: 0.05, y: 0.70 }, // 飘出左侧透明区域外
+      rightArmWrist: { x: 0.95, y: 0.70 } // 飘出右侧透明区域外
+    }
+  });
+
+  const snapped = snapRigJointsToForeground(drifted, img);
+  assert.ok(snapped.joints.headTop.y >= 0.10, `headTop should snap down toward 0.15+, got ${snapped.joints.headTop.y}`);
+  assert.ok(snapped.joints.leftArmWrist.x >= 0.24, `left wrist should snap inside fg x>=0.25, got ${snapped.joints.leftArmWrist.x}`);
+  assert.ok(snapped.joints.rightArmWrist.x <= 0.76, `right wrist should snap inside fg x<=0.74, got ${snapped.joints.rightArmWrist.x}`);
 });

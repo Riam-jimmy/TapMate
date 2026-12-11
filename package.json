@@ -1,6 +1,6 @@
 {
   "name": "tapmate",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "TapMate - Bongo Cat 风格桌面键鼠映射宠物（鲸鱼娘 & 星光反重力小精灵女仆）",
   "main": "src/main/main.js",
   "scripts": {

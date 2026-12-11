@@ -16,12 +16,14 @@ const {
 
 const { STUDIO_SLOTS } = require('../src/main/ai-pet-generator.js');
 
-test('SLOT_DEFINITIONS 与 STUDIO_SLOTS 对齐：含 4 个核心必填与 4 个可选扩展槽位', () => {
-  assert.equal(SLOT_DEFINITIONS.length, 8);
-  assert.equal(STUDIO_SLOTS.length, 8);
+test('SLOT_DEFINITIONS 与 STUDIO_SLOTS 对齐：含 4 个核心必填与 6 个可选扩展槽位（含 yawn 与 daze）', () => {
+  assert.equal(SLOT_DEFINITIONS.length, 10);
+  assert.equal(STUDIO_SLOTS.length, 10);
 
   const requiredKeys = SLOT_DEFINITIONS.filter((s) => s.required).map((s) => s.key);
   assert.deepEqual(requiredKeys, ['neutralArmless', 'armMouseIdle', 'armTypeHover', 'armTypeTap']);
+  assert.ok(SLOT_DEFINITIONS.some((s) => s.key === 'yawn'));
+  assert.ok(SLOT_DEFINITIONS.some((s) => s.key === 'daze'));
 
   for (const def of SLOT_DEFINITIONS) {
     assert.ok(def.copyPrompt && def.copyPrompt.length > 20, `${def.key} 应提供可直接复制的中文提示词`);

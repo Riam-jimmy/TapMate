@@ -11,9 +11,11 @@
   let selectedRefDataUrl = null;
   let toastTimer = null;
 
-  // 工坊 v2.2.1 草稿状态
+  // 工坊 v3.1 草稿状态
+  let primaryMode = 'auto'; // 'auto' | 'rig' | 'classic'
   let studioMode = 'ai'; // 'ai' | 'manual'
-  let previewMode = 'idle'; // 'idle' | 'typing' | 'clicking'
+  let previewMode = 'idle'; // 'idle' | 'typing' | 'clicking' | 'blink'
+  let refValidationState = null;
   let bodyOffsetY = 0;
   let bodyScale = 1.0;
   let leftArmDx = 0;
@@ -64,7 +66,7 @@
     renderRoster();
     renderAiSettings();
     renderUpdaterInfo();
-    renderSlotCards();
+    switchStudioPrimaryMode(primaryMode);
     updateCommitGate();
   }
 
@@ -95,12 +97,86 @@
   }
 
   function renderAiSettings() {
-    const ai = appState.settings?.aiConfig || {};
-    $('ai-provider').value = ai.provider || 'gemini';
-    $('ai-endpoint').value = ai.endpoint || '';
-    $('ai-vision-model').value = ai.visionModel || '';
-    $('ai-model').value = ai.model || 'gemini-2.5-flash-image';
-    $('ai-apikey').value = ai.apiKey || '';
+    const s = appState.settings || {};
+    const profiles = Array.isArray(s.aiProfiles) ? s.aiProfiles : [];
+
+    const imgSelect = $('active-image-ai-select');
+    const chatSelect = $('active-chat-ai-select');
+    if (imgSelect && chatSelect) {
+      const fillSelect = (sel, activeId, role) => {
+        sel.innerHTML = '';
+        const candidates = profiles.filter((p) => p.capability === 'both' || p.capability === role);
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = candidates.length ? '-- 请选择或留空禁用 --' : '尚未保存可用配置，请在下方新增';
+        sel.appendChild(emptyOpt);
+        for (const p of candidates) {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.textContent = `${p.name} (${p.provider} · ${p.model})`;
+          sel.appendChild(opt);
+        }
+        sel.value = activeId && candidates.some((c) => c.id === activeId) ? activeId : '';
+      };
+      fillSelect(imgSelect, s.activeImageAiId, 'image');
+      fillSelect(chatSelect, s.activeChatAiId, 'chat');
+    }
+
+    const listEl = $('ai-profiles-list');
+    if (listEl) {
+      listEl.innerHTML = '';
+      if (profiles.length === 0) {
+        listEl.innerHTML = '<div class="hint-text">尚未保存任何 AI 配置，请在下方填写并点击「💾 保存到 AI 库」。</div>';
+      } else {
+        const capLabels = { both: '🌟 全能', image: '🎨 仅生图', chat: '🧠 仅校验/识骨' };
+        for (const p of profiles) {
+          const isImg = s.activeImageAiId === p.id;
+          const isChat = s.activeChatAiId === p.id;
+          const card = document.createElement('div');
+          card.className = `ai-profile-card${isImg || isChat ? ' active-role' : ''}`;
+          const roleTags = [isImg ? '🎨 生图中' : '', isChat ? '🧠 校验中' : ''].filter(Boolean).join(' · ');
+          card.innerHTML = `
+            <div class="ai-profile-head">
+              <span class="ai-profile-name">${p.name}</span>
+              <span class="ver-badge">${roleTags || (capLabels[p.capability] || '全能')}</span>
+            </div>
+            <div class="ai-profile-meta">${p.provider} · ${p.model}${p.endpoint ? ` · ${p.endpoint}` : ''}</div>
+            <div class="ai-profile-actions">
+              <button type="button" class="btn secondary btn-xs" data-prof-edit="${p.id}">编辑</button>
+              ${(p.capability === 'both' || p.capability === 'image') ? `<button type="button" class="btn secondary btn-xs" data-prof-use-img="${p.id}">设为生图</button>` : ''}
+              ${(p.capability === 'both' || p.capability === 'chat') ? `<button type="button" class="btn secondary btn-xs" data-prof-use-chat="${p.id}">设为校验</button>` : ''}
+              <button type="button" class="btn danger btn-xs" data-prof-del="${p.id}">删除</button>
+            </div>
+          `;
+          listEl.appendChild(card);
+        }
+      }
+    }
+
+    // 同步工坊顶部双 AI 状态徽章
+    const activeImg = resolveClientAiConfig('image');
+    const activeChat = resolveClientAiConfig('chat');
+    if ($('badge-active-image-ai')) {
+      $('badge-active-image-ai').textContent = activeImg.apiKey
+        ? `🎨 生图：${activeImg.name || activeImg.model}`
+        : '🎨 生图：未配置 Key';
+    }
+    if ($('badge-active-chat-ai')) {
+      $('badge-active-chat-ai').textContent = activeChat.apiKey
+        ? `🧠 校验：${activeChat.name || activeChat.model}`
+        : '🧠 校验：未配置（跳过自动打分）';
+    }
+
+    // 如果当前表单为空，回填当前遗留或首个配置
+    if ($('ai-profile-id') && !$('ai-profile-id').value && !$('ai-apikey').value) {
+      const first = profiles[0] || s.aiConfig || {};
+      $('ai-profile-name').value = first.name || '';
+      $('ai-profile-capability').value = first.capability || 'both';
+      $('ai-provider').value = first.provider || 'gemini';
+      $('ai-endpoint').value = first.endpoint || '';
+      $('ai-model').value = first.model || 'gemini-2.5-flash-image';
+      $('ai-apikey').value = first.apiKey || '';
+    }
   }
 
   function renderRoster() {
@@ -328,7 +404,86 @@
     handleCheckUpdate();
   });
 
-  // Tab 3: AI 配置保存
+  // Tab 3: 多 AI 配置中心交互
+  function fillAiFormFromProfile(p = {}) {
+    $('ai-profile-id').value = p.id || '';
+    $('ai-profile-name').value = p.name || '';
+    $('ai-profile-capability').value = p.capability || 'both';
+    $('ai-provider').value = p.provider || 'gemini';
+    $('ai-endpoint').value = p.endpoint || '';
+    $('ai-model').value = p.model || '';
+    $('ai-apikey').value = p.apiKey || '';
+    $('ai-form-title').textContent = p.id ? `编辑 AI 配置：${p.name || p.id}` : '新增 AI 配置';
+    $('ai-test-result').classList.add('hidden');
+  }
+
+  function readAiProfileForm() {
+    return {
+      id: $('ai-profile-id').value.trim() || undefined,
+      name: $('ai-profile-name').value.trim(),
+      capability: $('ai-profile-capability').value,
+      provider: $('ai-provider').value,
+      endpoint: $('ai-endpoint').value.trim(),
+      model: $('ai-model').value.trim(),
+      apiKey: $('ai-apikey').value.trim()
+    };
+  }
+
+  $('btn-goto-ai-tab')?.addEventListener('click', () => switchToTab('ai'));
+
+  $('active-image-ai-select')?.addEventListener('change', async (e) => {
+    const res = await window.settingsAPI.setActiveAiProfile({ role: 'image', profileId: e.target.value || null });
+    appState.settings = res.settings;
+    renderAiSettings();
+    showToast('已更新「当前生图 AI」');
+  });
+
+  $('active-chat-ai-select')?.addEventListener('change', async (e) => {
+    const res = await window.settingsAPI.setActiveAiProfile({ role: 'chat', profileId: e.target.value || null });
+    appState.settings = res.settings;
+    renderAiSettings();
+    showToast('已更新「当前会话 / 校验 AI」');
+  });
+
+  $('btn-new-ai-profile')?.addEventListener('click', () => {
+    fillAiFormFromProfile({});
+    $('ai-profile-name').focus();
+  });
+
+  $('ai-profiles-list')?.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-prof-edit]');
+    if (editBtn) {
+      const p = (appState.settings?.aiProfiles || []).find((x) => x.id === editBtn.dataset.profEdit);
+      if (p) fillAiFormFromProfile(p);
+      return;
+    }
+    const imgBtn = e.target.closest('[data-prof-use-img]');
+    if (imgBtn) {
+      const res = await window.settingsAPI.setActiveAiProfile({ role: 'image', profileId: imgBtn.dataset.profUseImg });
+      appState.settings = res.settings;
+      renderAiSettings();
+      showToast('已设为当前生图 AI');
+      return;
+    }
+    const chatBtn = e.target.closest('[data-prof-use-chat]');
+    if (chatBtn) {
+      const res = await window.settingsAPI.setActiveAiProfile({ role: 'chat', profileId: chatBtn.dataset.profUseChat });
+      appState.settings = res.settings;
+      renderAiSettings();
+      showToast('已设为当前会话/校验 AI');
+      return;
+    }
+    const delBtn = e.target.closest('[data-prof-del]');
+    if (delBtn) {
+      const id = delBtn.dataset.profDel;
+      const res = await window.settingsAPI.deleteAiProfile(id);
+      appState.settings = res.settings;
+      if ($('ai-profile-id').value === id) fillAiFormFromProfile({});
+      renderAiSettings();
+      showToast('已删除该 AI 配置');
+    }
+  });
+
   $('btn-toggle-key').addEventListener('click', () => {
     const input = $('ai-apikey');
     const isPwd = input.type === 'password';
@@ -336,17 +491,26 @@
     $('btn-toggle-key').textContent = isPwd ? '隐藏' : '显示';
   });
 
+  $('btn-test-ai-profile')?.addEventListener('click', async () => {
+    const box = $('ai-test-result');
+    box.classList.remove('hidden');
+    box.textContent = '⏳ 正在测试接口连通性与 Key 鉴权...';
+    const profile = readAiProfileForm();
+    const res = await window.settingsAPI.testAiProfile(profile);
+    box.textContent = res.ok ? `✅ ${res.message}` : `❌ ${res.message}`;
+  });
+
   $('btn-save-ai').addEventListener('click', async () => {
-    await saveGeneralPatch({
-      aiConfig: {
-        provider: $('ai-provider').value,
-        endpoint: $('ai-endpoint').value.trim(),
-        visionModel: $('ai-vision-model').value.trim(),
-        model: $('ai-model').value.trim(),
-        apiKey: $('ai-apikey').value.trim()
-      }
-    });
-    showToast('AI 视觉识骨与生图配置已保存到本机');
+    const profile = readAiProfileForm();
+    if (!profile.apiKey) {
+      showToast('请填写 API Key');
+      return;
+    }
+    const res = await window.settingsAPI.upsertAiProfile(profile);
+    appState.settings = res.settings;
+    fillAiFormFromProfile(res.profile);
+    renderAiSettings();
+    showToast(`已保存 AI 配置「${res.profile.name}」`);
   });
 
   // --- 图片工具：加载、取色与通用绿幕抠像 ---
@@ -716,6 +880,35 @@
     derivedClick = { dataUrl: clickUrl, imgEl: clickEl };
   }
 
+  function renderRefValidationBanner(localRes, visionRes = null) {
+    const banner = $('ref-validation-banner');
+    const textEl = $('ref-validation-text');
+    if (!banner || !textEl) return;
+    if (!localRes) {
+      banner.classList.add('hidden');
+      refValidationState = null;
+      return;
+    }
+
+    const issues = [...(localRes.issues || []), ...(visionRes?.issues || [])];
+    const suggestions = [...(localRes.suggestions || []), ...(visionRes?.suggestions || [])];
+    let level = localRes.status;
+    if (visionRes && !visionRes.usable) level = 'error';
+    else if (visionRes && visionRes.score < 70 && level === 'ok') level = 'warn';
+
+    refValidationState = { level, usable: level !== 'error', localRes, visionRes };
+    banner.classList.remove('hidden', 'ok', 'warn', 'error');
+    banner.classList.add(level);
+
+    if (level === 'ok') {
+      const trait = visionRes?.characterSummary ? ` · 识别特征：${visionRes.characterSummary}` : '';
+      textEl.textContent = `✅ 原图体检通过（${localRes.metrics.width}×${localRes.metrics.height}，适合直接造宠）${trait}`;
+    } else {
+      const prefix = level === 'error' ? '❌ 图片不可用：' : '⚠️ 提示：';
+      textEl.textContent = `${prefix}${issues.join('；')} ${suggestions.length ? '建议：' + suggestions[0] : ''}`;
+    }
+  }
+
   async function setReferenceImage(dataUrl, fileLabel = '已载入参考图') {
     selectedRefDataUrl = dataUrl;
     $('ref-preview').src = dataUrl;
@@ -731,6 +924,30 @@
       $('char-bow-color').value = colors.bow;
       if (!$('char-name').value.trim()) {
         $('char-name').value = fileLabel.replace(/\.[^.]+$/, '').slice(0, 12) || '新桌宠';
+      }
+
+      // 入图双层体检：1. 毫秒本地体检；2. 可选会话 AI 语义体检
+      const Engine = window.Rig2DEngine;
+      if (Engine) {
+        const c = document.createElement('canvas');
+        const s = Math.min(1, 448 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+        c.width = Math.max(1, Math.round((img.naturalWidth || img.width) * s));
+        c.height = Math.max(1, Math.round((img.naturalHeight || img.height) * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const id = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+        const localRes = Engine.validateUploadedImageLocal(id);
+        renderRefValidationBanner(localRes);
+
+        const chatCfg = resolveClientAiConfig('chat');
+        if (localRes.usable && chatCfg.apiKey && window.settingsAPI.validateReferenceImage) {
+          window.settingsAPI.validateReferenceImage({ imageDataUrl: dataUrl, chatAiConfig: chatCfg })
+            .then((vRes) => {
+              if (selectedRefDataUrl === dataUrl) {
+                renderRefValidationBanner(localRes, vRes);
+              }
+            })
+            .catch(() => {});
+        }
       }
       await refreshDerivedClick();
     } catch {
@@ -771,19 +988,6 @@
     reader.readAsDataURL(file);
   });
 
-  // 模式切换：AI 逐张补全 vs 手动逐槽上传
-  document.querySelectorAll('input[name="studio-mode"]').forEach((radio) => {
-    radio.addEventListener('change', (e) => {
-      studioMode = e.target.value;
-      const isAi = studioMode === 'ai';
-      $('ai-ref-column').classList.toggle('hidden', !isAi);
-      $('studio-top-layout').classList.toggle('manual-full', !isAi);
-      $('ai-batch-bar').classList.toggle('hidden', !isAi);
-      $('manual-tip-bar').classList.toggle('hidden', isAi);
-      renderSlotCards();
-    });
-  });
-
   // 槽位单独文件选择
   $('slot-file-input').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -802,23 +1006,62 @@
     reader.readAsDataURL(file);
   });
 
-  function readAiConfigFromInputs() {
+  function resolveClientAiConfig(role = 'image') {
+    const s = appState.settings || {};
+    const profiles = Array.isArray(s.aiProfiles) ? s.aiProfiles : [];
+    const activeId = role === 'chat' ? s.activeChatAiId : s.activeImageAiId;
+    const matchRole = (p) => p && (p.capability === 'both' || p.capability === role);
+
+    let chosen = activeId ? profiles.find((p) => p.id === activeId && p.apiKey) : null;
+    if (!chosen) chosen = profiles.find((p) => matchRole(p) && p.apiKey) || null;
+    if (!chosen) chosen = profiles.find((p) => p.apiKey) || null;
+    if (chosen) {
+      return {
+        id: chosen.id,
+        name: chosen.name,
+        provider: chosen.provider,
+        endpoint: chosen.endpoint || '',
+        model: chosen.model || '',
+        apiKey: chosen.apiKey || ''
+      };
+    }
+
+    const legacy = s.aiConfig || {};
+    const provider = legacy.provider === 'openai' ? 'openai' : 'gemini';
     return {
-      provider: $('ai-provider').value,
-      endpoint: $('ai-endpoint').value.trim(),
-      visionModel: $('ai-vision-model').value.trim(),
-      model: $('ai-model').value.trim(),
-      apiKey: $('ai-apikey').value.trim()
+      provider,
+      endpoint: legacy.endpoint || '',
+      model: role === 'chat'
+        ? (legacy.visionModel || (provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'))
+        : (legacy.model || (provider === 'openai' ? 'gpt-image-1' : 'gemini-2.5-flash-image')),
+      apiKey: legacy.apiKey || ''
     };
   }
 
+  function readAiConfigFromInputs() {
+    return resolveClientAiConfig('image');
+  }
+
   function switchStudioPrimaryMode(mode) {
-    const isRig = mode !== 'classic';
+    primaryMode = ['auto', 'rig', 'classic'].includes(mode) ? mode : 'auto';
+    const isRig = primaryMode === 'rig';
+    const isClassic = primaryMode === 'classic';
+    studioMode = isClassic ? 'manual' : 'ai';
+
     $('rig-studio-root')?.classList.toggle('hidden', !isRig);
     $('classic-studio-root')?.classList.toggle('hidden', isRig);
+    $('ai-ref-column')?.classList.toggle('hidden', isClassic);
+    $('studio-top-layout')?.classList.toggle('manual-full', isClassic);
+    $('ai-batch-bar')?.classList.toggle('hidden', isClassic);
+    $('manual-tip-bar')?.classList.toggle('hidden', !isClassic);
+
+    const detailsEl = $('classic-slots-details');
+    if (detailsEl) detailsEl.open = isClassic;
+
     document.querySelectorAll('input[name="studio-primary-mode"]').forEach((r) => {
-      r.checked = r.value === (isRig ? 'rig' : 'classic');
+      r.checked = r.value === primaryMode;
     });
+    renderSlotCards();
   }
 
   document.querySelectorAll('input[name="studio-primary-mode"]').forEach((radio) => {
@@ -827,7 +1070,10 @@
 
   const rigController = window.RigStudio?.createRigStudioController({
     showToast,
-    readAiConfig: readAiConfigFromInputs,
+    readAiConfig: () => resolveClientAiConfig('chat'),
+    readImageAiConfig: () => resolveClientAiConfig('image'),
+    readChatAiConfig: () => resolveClientAiConfig('chat'),
+    keyOutGeneratedDataUrl: async (rawUrl) => cutoutAndNormalize(rawUrl, { outSize: 512, paddingRatio: 0.86 }),
     onSaved: (res) => {
       appState.customCharacters = res.customCharacters;
       appState.settings = res.settings;
@@ -835,10 +1081,24 @@
     }
   });
 
-  async function generateOneSlotWithAi(slotKey, customNote = '') {
+  function appendReviewLog(line) {
+    const logEl = $('auto-review-log');
+    if (!logEl) return;
+    logEl.classList.remove('hidden');
+    logEl.textContent = (logEl.textContent ? `${logEl.textContent}\n` : '') + line;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  async function generateOneSlotWithAi(slotKey, customNote = '', withReview = false) {
     if (!selectedRefDataUrl) {
       throw new Error('请先在第 1 步上传一张角色正面参考图');
     }
+    const imageAiCfg = resolveClientAiConfig('image');
+    if (!imageAiCfg.apiKey) {
+      throw new Error('请先在「多 AI 配置中心」填写并指派生图 AI');
+    }
+    const chatAiCfg = resolveClientAiConfig('chat');
+
     draftSlots[slotKey] = {
       ...(draftSlots[slotKey] || {}),
       busy: true,
@@ -848,20 +1108,40 @@
     renderSlotCards();
 
     try {
-      // 右臂拍键优先附带水平镜像后的左臂握鼠图作第 2 参考图，锁死对称袖型
       let extraRef = null;
       if (slotKey === 'armTypeTap' && draftSlots.armMouseIdle?.imgEl && StudioPreview) {
         extraRef = StudioPreview.mirrorImageDataUrl(draftSlots.armMouseIdle.imgEl);
       }
 
-      const res = await window.settingsAPI.generateAiSlot({
-        slotKey,
-        referenceImageDataUrl: selectedRefDataUrl,
-        extraReferenceDataUrl: extraRef,
-        customNote,
-        aiConfig: readAiConfigFromInputs()
-      });
+      const refForExpr = (['blink', 'yawn', 'daze'].includes(slotKey) && draftSlots.neutralArmless?.dataUrl)
+        ? draftSlots.neutralArmless.dataUrl
+        : selectedRefDataUrl;
+
+      let res;
+      if (withReview && window.settingsAPI.generateSlotReviewed) {
+        res = await window.settingsAPI.generateSlotReviewed({
+          slotKey,
+          referenceImageDataUrl: refForExpr,
+          extraReferenceDataUrl: extraRef,
+          customNote,
+          imageAiConfig: imageAiCfg,
+          chatAiConfig: chatAiCfg.apiKey ? chatAiCfg : null,
+          maxRetries: 2
+        });
+      } else {
+        res = await window.settingsAPI.generateAiSlot({
+          slotKey,
+          referenceImageDataUrl: refForExpr,
+          extraReferenceDataUrl: extraRef,
+          customNote,
+          aiConfig: imageAiCfg
+        });
+      }
       await setSlotImageFromRaw(slotKey, res.dataUrl);
+      if (res.score != null) {
+        draftSlots[slotKey].statusText = `✓ 质检 ${res.score}分`;
+        renderSlotCards();
+      }
     } catch (err) {
       draftSlots[slotKey] = {
         ...(draftSlots[slotKey] || {}),
@@ -873,13 +1153,24 @@
     }
   }
 
-  async function runAiBatch(slotKeys) {
+  function applyAutoFitIfPossible() {
+    if (!bodyMetrics || !StudioPreview) return;
+    const rec = StudioPreview.recommendBodyTransform(bodyMetrics);
+    bodyOffsetY = rec.bodyOffsetY;
+    bodyScale = rec.bodyScale;
+    syncTuneSlidersToUi();
+    refreshBodyCheck();
+  }
+
+  async function runAiBatch(slotKeys, withReview = false) {
     if (!selectedRefDataUrl) {
       showToast('请先在第 1 步拖入或选择一张角色正面参考图');
       return;
     }
+    $('btn-auto-agentic-build').disabled = true;
     $('btn-ai-core').disabled = true;
     $('btn-ai-all').disabled = true;
+    $('btn-ai-extended-only').disabled = true;
     $('progress-box').classList.remove('hidden');
 
     try {
@@ -889,25 +1180,109 @@
         const pct = Math.round((i / slotKeys.length) * 100);
         $('progress-bar').style.width = `${pct}%`;
         $('progress-text').textContent = `AI 补全进度 (${i + 1}/${slotKeys.length})：正在生成「${meta?.label || key}」...`;
-        await generateOneSlotWithAi(key, draftSlots[key]?.note || '');
+        await generateOneSlotWithAi(key, draftSlots[key]?.note || '', withReview);
       }
+      applyAutoFitIfPossible();
+      updateCommitGate();
       $('progress-bar').style.width = '100%';
-      $('progress-text').textContent = `已完成 ${slotKeys.length} 项生成 ✓ 请在下方逐张审阅并预览`;
-      showToast('素材补全完成！请在下方逐张检查并预览合体效果');
+      $('progress-text').textContent = `已完成 ${slotKeys.length} 项生成 ✓ 请在下方预览成品`;
+      showToast('全部指定素材已完成！');
     } catch (err) {
       $('progress-text').textContent = `中断：${err.message || err}`;
       showToast(`生成出错：${err.message || err}`);
     } finally {
+      $('btn-auto-agentic-build').disabled = false;
       $('btn-ai-core').disabled = false;
       $('btn-ai-all').disabled = false;
+      $('btn-ai-extended-only').disabled = false;
     }
   }
 
+  $('btn-auto-agentic-build')?.addEventListener('click', async () => {
+    if (!selectedRefDataUrl) {
+      showToast('请先在第 1 步拖入或选择一张人物图');
+      return;
+    }
+    if (refValidationState?.usable === false) {
+      showToast('原图未通过入图体检，请更换清晰人物图');
+      return;
+    }
+    const imageAiCfg = resolveClientAiConfig('image');
+    if (!imageAiCfg.apiKey) {
+      showToast('请先前往「🤖 多 AI 配置中心」添加并指定「当前生图 AI」');
+      return;
+    }
+    const chatAiCfg = resolveClientAiConfig('chat');
+    const includeExtended = Boolean($('chk-auto-include-extended')?.checked);
+
+    $('btn-auto-agentic-build').disabled = true;
+    $('btn-ai-core').disabled = true;
+    $('btn-ai-all').disabled = true;
+    $('btn-ai-extended-only').disabled = true;
+    $('progress-box').classList.remove('hidden');
+    if ($('auto-review-log')) {
+      $('auto-review-log').textContent = '';
+      $('auto-review-log').classList.remove('hidden');
+    }
+
+    const off = window.settingsAPI.onAutoBuildProgress(async (info) => {
+      if (info.message) {
+        $('progress-text').textContent = info.message;
+        appendReviewLog(info.message);
+      }
+      if (info.total && info.step) {
+        const pct = Math.round(((info.step - 1) / info.total) * 100);
+        $('progress-bar').style.width = `${Math.max(6, pct)}%`;
+      }
+      if (info.phase === 'slot-done' && info.dataUrl && info.slotKey) {
+        await setSlotImageFromRaw(info.slotKey, info.dataUrl);
+        if (info.review?.score != null) {
+          draftSlots[info.slotKey].statusText = `✓ 质检 ${info.review.score}分`;
+          renderSlotCards();
+        }
+      }
+    });
+
+    try {
+      const res = await window.settingsAPI.autoBuildPet({
+        referenceImageDataUrl: selectedRefDataUrl,
+        includeExtended,
+        maxRetries: 2,
+        imageAiConfig: imageAiCfg,
+        chatAiConfig: chatAiCfg.apiKey ? chatAiCfg : null
+      });
+
+      for (const [k, url] of Object.entries(res.images || {})) {
+        if (url && !draftSlots[k]?.dataUrl) {
+          await setSlotImageFromRaw(k, url);
+        }
+      }
+      applyAutoFitIfPossible();
+      updateCommitGate();
+      $('progress-bar').style.width = '100%';
+      $('progress-text').textContent = '🎉 双 AI 全自动造宠与自检已完成！下方可直接预览并保存上岗';
+      showToast('成品已自动完成校验与对齐，满意点击「保存并立即上岗」！');
+    } catch (err) {
+      $('progress-text').textContent = `中止：${err.message || err}`;
+      appendReviewLog(`❌ ${err.message || err}`);
+      showToast(`全自动造宠中止：${err.message || err}`);
+    } finally {
+      off();
+      $('btn-auto-agentic-build').disabled = false;
+      $('btn-ai-core').disabled = false;
+      $('btn-ai-all').disabled = false;
+      $('btn-ai-extended-only').disabled = false;
+    }
+  });
+
   $('btn-ai-core').addEventListener('click', () => {
-    runAiBatch(['neutralArmless', 'armMouseIdle', 'armTypeHover', 'armTypeTap']);
+    runAiBatch(['neutralArmless', 'armMouseIdle', 'armTypeHover', 'armTypeTap'], false);
   });
   $('btn-ai-all').addEventListener('click', () => {
-    runAiBatch(SLOT_DEFINITIONS.map((s) => s.key));
+    runAiBatch(SLOT_DEFINITIONS.map((s) => s.key), false);
+  });
+  $('btn-ai-extended-only')?.addEventListener('click', () => {
+    runAiBatch(['blink', 'yawn', 'daze', 'stretch', 'lifted', 'wallPeek'], true);
   });
 
   function renderSlotCards() {
@@ -1074,7 +1449,7 @@
       else optGrid.appendChild(card);
     }
 
-    $('optional-ready-count').textContent = `${optReady}/4 已就绪`;
+    $('optional-ready-count').textContent = `${optReady}/6 扩展已就绪`;
   }
 
   function updateCommitGate() {
@@ -1206,7 +1581,17 @@
     previewTime += dt;
 
     const canvas = $('studio-live-canvas');
-    if (canvas && StudioPreview) {
+    const classicRoot = $('classic-studio-root');
+    const tabStudio = $('tab-studio');
+    const isVisible =
+      !document.hidden &&
+      canvas &&
+      classicRoot &&
+      !classicRoot.classList.contains('hidden') &&
+      tabStudio &&
+      tabStudio.classList.contains('active');
+
+    if (isVisible && StudioPreview) {
       const ctx = canvas.getContext('2d');
       const customAnchors = StudioPreview.buildCustomAnchors({
         bodyOffsetY,
@@ -1238,7 +1623,10 @@
   // 确认生成保存宠物（仅当核心 4 项全部完成、主体可用且由用户点击时写入）
   $('btn-commit-pet').addEventListener('click', async () => {
     const btn = $('btn-commit-pet');
+    const origText = btn.textContent;
+    btn.textContent = '⏳ 正在保存并切换上岗...';
     btn.disabled = true;
+    await new Promise((r) => setTimeout(r, 16));
     try {
       const name = $('char-name').value.trim() || '新桌宠';
       const greeting = $('char-greeting').value.trim() || `${name} 来陪你工作啦~`;
@@ -1260,6 +1648,14 @@
       if (draftSlots.blink?.dataUrl) {
         images.blink = draftSlots.blink.dataUrl;
         images.blinkArmless = draftSlots.blink.dataUrl;
+      }
+      if (draftSlots.yawn?.dataUrl) {
+        images.yawn = draftSlots.yawn.dataUrl;
+        images.yawnArmless = draftSlots.yawn.dataUrl;
+      }
+      if (draftSlots.daze?.dataUrl) {
+        images.daze = draftSlots.daze.dataUrl;
+        images.dazeArmless = draftSlots.daze.dataUrl;
       }
       if (draftSlots.stretch?.dataUrl) {
         images.stretch = draftSlots.stretch.dataUrl;
@@ -1305,6 +1701,7 @@
     } catch (err) {
       showToast(`保存失败：${err.message || err}`);
     } finally {
+      btn.textContent = origText;
       updateCommitGate();
     }
   });
@@ -1315,10 +1712,16 @@
     bodyMetrics = null;
     lastBodyCheck = null;
     selectedRefDataUrl = null;
+    refValidationState = null;
     $('ref-preview').classList.add('hidden');
     $('drop-placeholder').classList.remove('hidden');
     $('ref-file-label').textContent = '尚未选择参考图';
+    $('ref-validation-banner')?.classList.add('hidden');
     $('progress-box').classList.add('hidden');
+    if ($('auto-review-log')) {
+      $('auto-review-log').textContent = '';
+      $('auto-review-log').classList.add('hidden');
+    }
     refreshBodyCheck();
     renderSlotCards();
     updateCommitGate();

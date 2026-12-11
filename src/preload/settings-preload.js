@@ -13,6 +13,18 @@ contextBridge.exposeInMainWorld('settingsAPI', {
     ipcRenderer.on('settings:ai-progress', listener);
     return () => ipcRenderer.removeListener('settings:ai-progress', listener);
   },
+  upsertAiProfile: (profile) => ipcRenderer.invoke('ai:upsert-profile', profile),
+  deleteAiProfile: (profileId) => ipcRenderer.invoke('ai:delete-profile', profileId),
+  setActiveAiProfile: (payload) => ipcRenderer.invoke('ai:set-active-profile', payload),
+  testAiProfile: (profile) => ipcRenderer.invoke('ai:test-profile', profile),
+  validateReferenceImage: (payload) => ipcRenderer.invoke('ai:validate-reference', payload),
+  autoBuildPet: (payload) => ipcRenderer.invoke('ai:auto-build-pet', payload),
+  generateSlotReviewed: (payload) => ipcRenderer.invoke('ai:generate-slot-reviewed', payload),
+  onAutoBuildProgress: (cb) => {
+    const listener = (_event, info) => cb(info);
+    ipcRenderer.on('ai:auto-build-progress', listener);
+    return () => ipcRenderer.removeListener('ai:auto-build-progress', listener);
+  },
   detectSkeleton: (payload) => ipcRenderer.invoke('rig:detect-skeleton', payload),
   getBgModelStatus: (modelId) => ipcRenderer.invoke('rig:bg-model-status', modelId),
   downloadBgModel: (payload) => ipcRenderer.invoke('rig:bg-model-download', payload),

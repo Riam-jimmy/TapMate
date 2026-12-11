@@ -4,7 +4,21 @@ const fs = require('fs');
 const { InputBridge } = require('./input-bridge');
 const { createTrayManager } = require('./tray');
 const { CharacterStore } = require('./character-store');
-const { generateCustomPetAssets, generateSingleSlotAsset } = require('./ai-pet-generator');
+const {
+  generateCustomPetAssets,
+  generateSingleSlotAsset,
+  generateSlotWithQualityLoop,
+  runAgenticPetPipeline
+} = require('./ai-pet-generator');
+const {
+  migrateLegacyAiConfig,
+  resolveActiveAiConfig,
+  upsertAiProfile,
+  deleteAiProfile,
+  setActiveAiProfile,
+  testAiProfileConnection
+} = require('./ai-profile-store');
+const { validateReferenceImageWithVision } = require('./ai-quality-reviewer');
 const { detectSkeletonWithVision } = require('./rig-vision');
 const { BgModelManager } = require('./bg-remover');
 const { AppUpdater } = require('./auto-updater');
@@ -42,7 +56,10 @@ const DEFAULT_SETTINGS = {
   autoCheckUpdate: true,
   updateMirror: '',
   features: { ...DEFAULT_FEATURES },
-  aiConfig: { ...DEFAULT_AI_CONFIG }
+  aiConfig: { ...DEFAULT_AI_CONFIG },
+  aiProfiles: [],
+  activeImageAiId: null,
+  activeChatAiId: null
 };
 
 protocol.registerSchemesAsPrivileged([
@@ -93,9 +110,11 @@ function loadSettings() {
     settings = {
       ...DEFAULT_SETTINGS,
       features: { ...DEFAULT_FEATURES },
-      aiConfig: { ...DEFAULT_AI_CONFIG }
+      aiConfig: { ...DEFAULT_AI_CONFIG },
+      aiProfiles: []
     };
   }
+  migrateLegacyAiConfig(settings);
 }
 
 function saveSettings() {
@@ -162,10 +181,10 @@ function syncDockStateToRenderer() {
   mainWindow.webContents.send('pet:dock-state', { side: settings.dockSide || null });
 }
 
-function syncCustomCharactersToRenderer() {
+function syncCustomCharactersToRenderer(activateId = null) {
   const list = characterStore.listCustomCharacters();
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('pet:custom-characters', list);
+    mainWindow.webContents.send('pet:custom-characters', activateId ? { characters: list, activateId } : list);
   }
   if (trayManager) {
     trayManager.refreshMenu();
@@ -583,10 +602,12 @@ function registerIpc() {
 
   ipcMain.handle('settings:save-custom-char', (_event, payload) => {
     const saved = characterStore.saveCustomCharacter(payload);
-    const list = syncCustomCharactersToRenderer();
-    if (payload?.activateImmediately) {
-      switchCharacter(saved.id);
+    const shouldActivate = Boolean(payload?.activateImmediately);
+    if (shouldActivate) {
+      settings.characterId = saved.id;
+      saveSettings();
     }
+    const list = syncCustomCharactersToRenderer(shouldActivate ? saved.id : null);
     return { saved, customCharacters: list, settings };
   });
 
@@ -600,7 +621,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:ai-generate', async (event, payload = {}) => {
-    const aiCfg = { ...settings.aiConfig, ...(payload.aiConfig || {}) };
+    const baseCfg = resolveActiveAiConfig(settings, 'image');
+    const aiCfg = { ...baseCfg, ...(payload.aiConfig || {}) };
     return generateCustomPetAssets({
       referenceImageDataUrl: payload.referenceImageDataUrl,
       slotKeys: payload.slotKeys || null,
@@ -614,7 +636,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:ai-generate-slot', async (_event, payload = {}) => {
-    const aiCfg = { ...settings.aiConfig, ...(payload.aiConfig || {}) };
+    const baseCfg = resolveActiveAiConfig(settings, 'image');
+    const aiCfg = { ...baseCfg, ...(payload.aiConfig || {}) };
     return generateSingleSlotAsset({
       slotKey: payload.slotKey,
       referenceImageDataUrl: payload.referenceImageDataUrl,
@@ -624,9 +647,81 @@ function registerIpc() {
     });
   });
 
+  // v3.1 多 AI 配置中心 & 双 AI 自主校验生图 IPC
+  ipcMain.handle('ai:upsert-profile', (_event, profileInput = {}) => {
+    const res = upsertAiProfile(settings, profileInput);
+    settings = res.settings;
+    saveSettings();
+    return { profile: res.profile, settings };
+  });
+
+  ipcMain.handle('ai:delete-profile', (_event, profileId) => {
+    const res = deleteAiProfile(settings, profileId);
+    settings = res.settings;
+    saveSettings();
+    return { removed: res.removed, settings };
+  });
+
+  ipcMain.handle('ai:set-active-profile', (_event, payload = {}) => {
+    settings = setActiveAiProfile(settings, payload);
+    saveSettings();
+    return { settings };
+  });
+
+  ipcMain.handle('ai:test-profile', async (_event, profile = {}) => {
+    return testAiProfileConnection(profile);
+  });
+
+  ipcMain.handle('ai:validate-reference', async (_event, payload = {}) => {
+    const chatCfg = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return validateReferenceImageWithVision({
+      imageDataUrl: payload.imageDataUrl,
+      chatAiConfig: chatCfg
+    });
+  });
+
+  ipcMain.handle('ai:auto-build-pet', async (event, payload = {}) => {
+    const imageAiConfig = payload.imageAiConfig || resolveActiveAiConfig(settings, 'image');
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return runAgenticPetPipeline({
+      referenceImageDataUrl: payload.referenceImageDataUrl,
+      slotKeys: payload.slotKeys || null,
+      includeExtended: Boolean(payload.includeExtended),
+      maxRetries: typeof payload.maxRetries === 'number' ? payload.maxRetries : 2,
+      imageAiConfig,
+      chatAiConfig,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:auto-build-progress', info);
+        }
+      }
+    });
+  });
+
+  ipcMain.handle('ai:generate-slot-reviewed', async (event, payload = {}) => {
+    const imageAiConfig = payload.imageAiConfig || resolveActiveAiConfig(settings, 'image');
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return generateSlotWithQualityLoop({
+      slotKey: payload.slotKey,
+      referenceImageDataUrl: payload.referenceImageDataUrl,
+      extraReferenceDataUrl: payload.extraReferenceDataUrl || null,
+      characterSummary: payload.characterSummary || '',
+      customNote: payload.customNote || '',
+      imageAiConfig,
+      chatAiConfig,
+      maxRetries: typeof payload.maxRetries === 'number' ? payload.maxRetries : 2,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:auto-build-progress', info);
+        }
+      }
+    });
+  });
+
   // v3.0 单图骨骼识别与本地轻量抠图模型 IPC
   ipcMain.handle('rig:detect-skeleton', async (_event, payload = {}) => {
-    const aiCfg = { ...settings.aiConfig, ...(payload.aiConfig || {}) };
+    const chatCfg = resolveActiveAiConfig(settings, 'chat');
+    const aiCfg = { ...chatCfg, ...(payload.aiConfig || {}) };
     return detectSkeletonWithVision({
       imageDataUrl: payload.imageDataUrl,
       aiConfig: aiCfg

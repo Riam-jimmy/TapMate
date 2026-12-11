@@ -15,4 +15,5 @@
 - [04-arm-redesign.md](04-arm-redesign.md) — v2.1 双节整臂重绘与鼠标内八字规格
 - [05-studio-and-updater.md](05-studio-and-updater.md) — v2.2/v2.2.1 宠物工坊与内置自动更新规格
 - [06-full-expression-studio.md](06-full-expression-studio.md) — v2.3 多图全表情工坊草案（**已废止**，由 `07` 取代）
-- [07-single-image-rig-studio.md](07-single-image-rig-studio.md) — **TapMate v3.0 单图智能 2D 骨骼宠物工坊规格（当前主线）**
+- [07-single-image-rig-studio.md](07-single-image-rig-studio.md) — TapMate v3.0 单图智能 2D 骨骼宠物工坊规格
+- [08-agentic-dual-ai-studio.md](08-agentic-dual-ai-studio.md) — **TapMate v3.1 双 AI 自主造宠闭环、多 AI 配置中心与极简工坊规格（当前主线）**

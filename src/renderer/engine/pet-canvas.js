@@ -17,6 +17,7 @@ export class PetCanvasEngine {
     this.characterId = initialCharacterId in CHARACTERS ? initialCharacterId : 'whale';
     this.images = {};
     this.loaded = false;
+    this._loadedSrcMap = {}; // { [charId]: { [assetKey]: srcUrl } }
 
     this.stateMachine = new PetStateMachine();
     this.particles = new ParticleSystem();
@@ -68,14 +69,40 @@ export class PetCanvasEngine {
     });
 
     const allChars = getAllCharacters();
+    // 清理已删除角色的图像和 URL 缓存
+    for (const existingId of Object.keys(this.images)) {
+      if (!(existingId in allChars)) {
+        delete this.images[existingId];
+        delete this._loadedSrcMap[existingId];
+      }
+    }
+
     const tasks = [];
     for (const [charId, cfg] of Object.entries(allChars)) {
       this.images[charId] = this.images[charId] || {};
-      for (const [key, srcPath] of Object.entries(cfg.assets || {})) {
+      this._loadedSrcMap[charId] = this._loadedSrcMap[charId] || {};
+      const nextAssets = cfg.assets || {};
+
+      // 移除已失效或被清空的旧资源键
+      for (const prevKey of Object.keys(this.images[charId])) {
+        if (!nextAssets[prevKey]) {
+          delete this.images[charId][prevKey];
+          delete this._loadedSrcMap[charId][prevKey];
+        }
+      }
+
+      for (const [key, srcPath] of Object.entries(nextAssets)) {
         if (!srcPath) continue;
+        // 增量缓存命中：相同 URL 且图像已就绪时直接跳过重新解码，大幅消除保存/切换卡顿
+        if (this._loadedSrcMap[charId][key] === srcPath && this.images[charId][key]) {
+          continue;
+        }
         tasks.push(
           loadImg(srcPath).then((img) => {
-            if (img) this.images[charId][key] = img;
+            if (img) {
+              this.images[charId][key] = img;
+              this._loadedSrcMap[charId][key] = srcPath;
+            }
           })
         );
       }

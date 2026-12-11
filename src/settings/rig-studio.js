@@ -1,5 +1,5 @@
 (function (root) {
-  const MAX_WORKING_SIDE = 640;
+  const MAX_WORKING_SIDE = 448;
   const MAX_UNDO_STEPS = 15;
   const OVERRIDE_KEYS = ['blink', 'yawn', 'daze', 'stretch', 'lifted', 'wallPeek'];
 
@@ -108,6 +108,9 @@
     const $ = (id) => document.getElementById(id);
     const getToast = deps.showToast || (() => {});
     const readAiConfig = deps.readAiConfig || (() => ({}));
+    const readImageAiConfig = deps.readImageAiConfig || readAiConfig;
+    const readChatAiConfig = deps.readChatAiConfig || readAiConfig;
+    const keyOutGeneratedDataUrl = deps.keyOutGeneratedDataUrl || (async (u) => u);
     const onSaved = deps.onSaved || (() => {});
 
     const state = {
@@ -122,6 +125,7 @@
       layerCanvases: { torso: null, leftArm: null, rightArm: null },
       overrideDataUrls: {},
       overrideImages: {},
+      validationResult: null,
       rigData: Engine.normalizeRigData({}),
       editMode: 'simple', // 'simple' | 'fine'
       fineTool: 'joint', // 'joint' | 'erase' | 'restore' | 'maskLeft' | 'maskRight' | 'maskTorso'
@@ -244,11 +248,14 @@
       $('rig-fine-toolbar').classList.toggle('hidden', state.editMode !== 'fine');
 
       const hasWork = Boolean(state.workingImageData);
-      $('btn-rig-save').disabled = !hasWork || state.busy;
+      $('btn-rig-save').disabled = !hasWork || state.busy || state.validationResult?.usable === false;
       $('btn-rig-local-bg').disabled = !state.originalImageData || state.busy;
       $('btn-rig-detect-only').disabled = !hasWork || state.busy;
       $('btn-rig-auto-pipeline').disabled = !state.originalImageData || state.busy;
       $('btn-rig-resample-palette').disabled = !hasWork || state.busy;
+      if ($('btn-rig-ai-all-overrides')) {
+        $('btn-rig-ai-all-overrides').disabled = !state.rawSourceDataUrl || state.busy;
+      }
 
       const badge = $('rig-editing-badge');
       const saveAsWrap = $('rig-save-as-wrap');
@@ -418,7 +425,16 @@
       const startTime = performance.now();
       const step = () => {
         const canvas = $('rig-preview-canvas');
-        if (canvas && !canvas.closest('.hidden')) {
+        const rigRoot = $('rig-studio-root');
+        const tabStudio = $('tab-studio');
+        const visible =
+          !document.hidden &&
+          canvas &&
+          rigRoot &&
+          !rigRoot.classList.contains('hidden') &&
+          tabStudio &&
+          tabStudio.classList.contains('active');
+        if (visible) {
           drawLiveTrialFrame(canvas, (performance.now() - startTime) / 1000);
         }
         state.rafId = requestAnimationFrame(step);
@@ -657,6 +673,66 @@
       }
     }
 
+    function createGridAnnotatedDataUrl(imageData) {
+      const c = document.createElement('canvas');
+      c.width = imageData.width;
+      c.height = imageData.height;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, c.width, c.height);
+      const srcC = imageDataToCanvas(imageData);
+      ctx.drawImage(srcC, 0, 0);
+
+      // 叠加 10x10 半透明标尺坐标网格（0.1–0.9），辅助视觉 AI 精确读取关节位置
+      ctx.save();
+      ctx.font = 'bold 11px monospace';
+      for (let i = 1; i <= 9; i++) {
+        const gx = Math.round((i / 10) * c.width);
+        const gy = Math.round((i / 10) * c.height);
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, c.height);
+        ctx.moveTo(0, gy);
+        ctx.lineTo(c.width, gy);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(185, 28, 28, 0.85)';
+        ctx.fillText(`.${i}`, gx + 2, 12);
+        ctx.fillText(`.${i}`, 2, gy - 2);
+      }
+      ctx.restore();
+      return c.toDataURL('image/png');
+    }
+
+    function renderValidationBanner(localRes, visionRes = null) {
+      const banner = $('rig-validation-banner');
+      const textEl = $('rig-validation-text');
+      if (!banner || !textEl) return;
+      if (!localRes) {
+        banner.classList.add('hidden');
+        return;
+      }
+
+      const issues = [...(localRes.issues || []), ...(visionRes?.issues || [])];
+      const suggestions = [...(localRes.suggestions || []), ...(visionRes?.suggestions || [])];
+      let level = localRes.status;
+      if (visionRes && !visionRes.usable) level = 'error';
+      else if (visionRes && visionRes.score < 70 && level === 'ok') level = 'warn';
+
+      banner.classList.remove('hidden', 'ok', 'warn', 'error');
+      banner.classList.add(level);
+
+      if (level === 'ok') {
+        const summary = visionRes?.characterSummary ? `（识别角色：${visionRes.characterSummary}）` : '';
+        textEl.textContent = `✅ 原图体检通过（${localRes.metrics.width}×${localRes.metrics.height}，清晰主体）${summary}`;
+      } else {
+        const prefix = level === 'error' ? '❌ 原图不可用：' : '⚠️ 体检提示：';
+        textEl.textContent = `${prefix}${issues.join('；')} ${suggestions.length ? '建议：' + suggestions[0] : ''}`;
+      }
+    }
+
     async function runLocalBgRemoval() {
       if (!state.originalImageData) return;
       state.workingImageData = Engine.smartRemoveBackground(state.originalImageData, { tolerance: 44 });
@@ -674,6 +750,10 @@
         getToast('请先选择或拖入 1 张人物图片');
         return;
       }
+      if (state.validationResult && state.validationResult.usable === false) {
+        getToast('上传图片未通过可用性体检，请更换清晰人物图');
+        return;
+      }
       state.busy = true;
       syncInputsFromState();
       const statusPill = $('rig-pipeline-status');
@@ -682,38 +762,43 @@
           statusPill.textContent = '⏳ 正在执行本地去背与取色...';
           await runLocalBgRemoval();
         }
-        const aiCfg = readAiConfig();
-        const bbox = Engine.extractForegroundBBox(state.workingImageData || state.originalImageData);
-        if (aiCfg && aiCfg.apiKey) {
-          statusPill.textContent = '🧠 正在调用视觉 API 精准识骨（14 关节点）...';
-          const cleanDataUrl = imageDataToPngDataUrl(state.workingImageData || state.originalImageData);
+        const chatCfg = readChatAiConfig();
+        const workImg = state.workingImageData || state.originalImageData;
+        const bbox = Engine.extractForegroundBBox(workImg);
+        if (chatCfg && chatCfg.apiKey) {
+          statusPill.textContent = '🧠 正在用会话 AI 标尺定位 14 关节点...';
+          const gridDataUrl = createGridAnnotatedDataUrl(workImg);
           const detected = await window.settingsAPI.detectSkeleton({
-            imageDataUrl: cleanDataUrl,
-            aiConfig: aiCfg
+            imageDataUrl: gridDataUrl,
+            aiConfig: chatCfg
           });
-          state.rigData = Engine.normalizeRigData({
-            ...state.rigData,
-            ...detected.rigData,
-            bbox
-          });
-          state.rigData.palette = Engine.samplePaletteFromImageData(state.workingImageData, state.rigData);
-          statusPill.textContent = `✓ 视觉识骨完成（${detected.model} · 推荐 ${state.rigData.armMode === 'cutout' ? '原图切臂' : '骨骼萌手'}）`;
+          // 自动轮廓吸附：确保关节准确落在前景像素轮廓内部
+          const snapped = Engine.snapRigJointsToForeground(
+            { ...state.rigData, ...detected.rigData, bbox },
+            workImg
+          );
+          state.rigData = snapped;
+          state.rigData.palette = Engine.samplePaletteFromImageData(workImg, state.rigData);
+          statusPill.textContent = `✓ 标尺识骨 + 轮廓吸附完成（${detected.model}）`;
         } else {
-          state.rigData = Engine.buildHeuristicRigFromBBox(bbox, state.workingImageData.width, state.workingImageData.height);
-          state.rigData.palette = Engine.samplePaletteFromImageData(state.workingImageData, state.rigData);
-          statusPill.textContent = '✓ 已生成本地启发式骨架（未填 AI Key，可直接在画布拖拽关节微调）';
+          const heuristic = Engine.buildHeuristicRigFromBBox(bbox, workImg.width, workImg.height);
+          state.rigData = Engine.snapRigJointsToForeground(heuristic, workImg);
+          state.rigData.palette = Engine.samplePaletteFromImageData(workImg, state.rigData);
+          statusPill.textContent = '✓ 已自动轮廓对齐骨架（未配置会话 AI，可手动拖点微调）';
         }
         state.customMaskEdited = false;
         rebuildSegmentedLayers();
         renderEditCanvas();
-        getToast('单图骨骼处理完成，可在下方试玩与微调！');
+        getToast('单图骨骼自动对齐完成！');
       } catch (err) {
-        const bbox = Engine.extractForegroundBBox(state.workingImageData || state.originalImageData);
-        state.rigData = Engine.buildHeuristicRigFromBBox(bbox, state.workingImageData.width, state.workingImageData.height);
+        const workImg = state.workingImageData || state.originalImageData;
+        const bbox = Engine.extractForegroundBBox(workImg);
+        const fallback = Engine.buildHeuristicRigFromBBox(bbox, workImg.width, workImg.height);
+        state.rigData = Engine.snapRigJointsToForeground(fallback, workImg);
         rebuildSegmentedLayers();
         renderEditCanvas();
-        statusPill.textContent = `⚠ 视觉 API 失败已自动回退本地骨架：${err.message || err}`;
-        getToast(`识骨已回退本地模板：${err.message || err}`);
+        statusPill.textContent = `⚠ 会话 AI 失败已自动轮廓吸附兜底：${err.message || err}`;
+        getToast(`识骨已回退轮廓对齐模板：${err.message || err}`);
       } finally {
         state.busy = false;
         syncInputsFromState();
@@ -723,6 +808,10 @@
     async function setSourceImage(dataUrl, fileName = 'character.png') {
       const img = await loadImg(dataUrl);
       const id = scaleImageToImageData(img);
+      const localCheck = Engine.validateUploadedImageLocal(Engine.createImageData(id.width, id.height, id.data));
+      state.validationResult = localCheck;
+      renderValidationBanner(localCheck);
+
       state.rawSourceDataUrl = dataUrl;
       state.originalImageData = Engine.createImageData(id.width, id.height, id.data);
       state.workingImageData = Engine.createImageData(id.width, id.height, id.data);
@@ -738,6 +827,25 @@
 
       if (!$('rig-char-name').value.trim()) {
         $('rig-char-name').value = fileName.replace(/\.[^.]+$/, '').slice(0, 18) || '我的骨骼萌宠';
+      }
+
+      if (!localCheck.usable) {
+        $('rig-pipeline-status').textContent = '❌ 入图体检未通过';
+        syncInputsFromState();
+        getToast('该图片未通过体检，请检查下方红色提示');
+        return;
+      }
+
+      // 并行触发会话 AI 语义审图与自动识骨
+      const chatCfg = readChatAiConfig();
+      if (chatCfg && chatCfg.apiKey) {
+        window.settingsAPI.validateReferenceImage({ imageDataUrl: dataUrl, chatAiConfig: chatCfg })
+          .then((vRes) => {
+            if (state.rawSourceDataUrl === dataUrl) {
+              renderValidationBanner(localCheck, vRes);
+            }
+          })
+          .catch(() => {});
       }
 
       await runSkeletonDetection(true);
@@ -768,14 +876,43 @@
           <div class="rig-override-title">${labels[key]}</div>
           <div class="rig-override-thumb checkerboard">${thumb}</div>
           <div class="rig-override-btns">
-            <button type="button" class="btn secondary btn-xs" data-ov-upload="${key}">上传替换</button>
-            ${url ? `<button type="button" class="btn danger btn-xs" data-ov-clear="${key}">清除</button>` : ''}
+            <button type="button" class="btn primary btn-xs" data-ov-ai="${key}" ${!state.rawSourceDataUrl || state.busy ? 'disabled' : ''}>✨ AI</button>
+            <button type="button" class="btn secondary btn-xs" data-ov-upload="${key}">上传</button>
+            ${url ? `<button type="button" class="btn danger btn-xs" data-ov-clear="${key}">✕</button>` : ''}
           </div>
         `;
         container.appendChild(card);
       }
       const badge = $('rig-overrides-count');
       if (badge) badge.textContent = `${count}/6 已自定义覆盖`;
+    }
+
+    async function generateOverrideSlotWithAi(key) {
+      if (!state.rawSourceDataUrl) {
+        getToast('请先上传 1 张人物图');
+        return;
+      }
+      const imageCfg = readImageAiConfig();
+      if (!imageCfg || !imageCfg.apiKey) {
+        getToast('请先在「多 AI 配置中心」填写并指派生图 AI');
+        return;
+      }
+      const chatCfg = readChatAiConfig();
+      const refForExpr = ['blink', 'yawn', 'daze'].includes(key) && state.workingImageData
+        ? imageDataToPngDataUrl(state.workingImageData)
+        : state.rawSourceDataUrl;
+
+      const res = await window.settingsAPI.generateSlotReviewed({
+        slotKey: key,
+        referenceImageDataUrl: refForExpr,
+        imageAiConfig: imageCfg,
+        chatAiConfig: chatCfg && chatCfg.apiKey ? chatCfg : null,
+        maxRetries: 2
+      });
+      const cleanedUrl = await keyOutGeneratedDataUrl(res.dataUrl);
+      state.overrideDataUrls[key] = cleanedUrl;
+      state.overrideImages[key] = await loadImg(cleanedUrl);
+      renderOverrideSlots();
     }
 
     async function loadCustomCharacter(charId) {
@@ -1106,8 +1243,50 @@
         getToast('已重新从原图提取袖口与皮肤配色');
       });
 
-      // 折叠高阶覆盖图上传
-      $('rig-overrides-grid').addEventListener('click', (e) => {
+      // 折叠高阶覆盖图上传 & AI 生成全部扩展动作
+      $('btn-rig-ai-all-overrides')?.addEventListener('click', async () => {
+        if (!state.rawSourceDataUrl) {
+          getToast('请先上传 1 张人物图');
+          return;
+        }
+        state.busy = true;
+        syncInputsFromState();
+        const btn = $('btn-rig-ai-all-overrides');
+        const origText = btn.textContent;
+        try {
+          for (let i = 0; i < OVERRIDE_KEYS.length; i++) {
+            const k = OVERRIDE_KEYS[i];
+            btn.textContent = `⏳ AI 生成扩展动作 (${i + 1}/${OVERRIDE_KEYS.length}: ${k})...`;
+            await generateOverrideSlotWithAi(k);
+          }
+          getToast('全部 6 个扩展动作已生成并自动去背！');
+        } catch (err) {
+          getToast(`生成扩展动作失败：${err.message || err}`);
+        } finally {
+          state.busy = false;
+          btn.textContent = origText;
+          syncInputsFromState();
+        }
+      });
+
+      $('rig-overrides-grid').addEventListener('click', async (e) => {
+        const aiBtn = e.target.closest('[data-ov-ai]');
+        if (aiBtn) {
+          const k = aiBtn.dataset.ovAi;
+          state.busy = true;
+          syncInputsFromState();
+          try {
+            getToast(`正在用生图 AI 生成「${k}」...`);
+            await generateOverrideSlotWithAi(k);
+            getToast(`已生成扩展动作：${k}`);
+          } catch (err) {
+            getToast(`生成失败：${err.message || err}`);
+          } finally {
+            state.busy = false;
+            syncInputsFromState();
+          }
+          return;
+        }
         const up = e.target.closest('[data-ov-upload]');
         if (up) {
           pendingOverrideKey = up.dataset.ovUpload;
@@ -1143,7 +1322,7 @@
         reader.readAsDataURL(file);
       });
 
-      // 保存宠物
+      // 保存宠物（让出 UI 帧防假死 + 去重编码 PNG）
       $('btn-rig-save').addEventListener('click', async () => {
         if (!state.workingImageData || !state.layers) return;
         const name = $('rig-char-name').value.trim() || '我的骨骼桌宠';
@@ -1151,18 +1330,25 @@
         const saveAsNew = $('chk-rig-save-as-new')?.checked;
         const targetId = (state.editingId && !saveAsNew) ? state.editingId : `pet_${Date.now().toString(36)}`;
 
+        const saveBtn = $('btn-rig-save');
+        const origText = saveBtn.textContent;
+        saveBtn.textContent = '⏳ 正在保存并切换上岗...';
         state.busy = true;
         syncInputsFromState();
+        // 让出主线程 1 帧，确保按钮文字与禁用状态先绘制出来不卡界面
+        await new Promise((r) => setTimeout(r, 16));
+
         try {
           const w = state.workingImageData.width;
           const h = state.workingImageData.height;
+          const rigSourceUrl = imageDataToPngDataUrl(state.workingImageData);
           const images = {
-            rigSource: imageDataToPngDataUrl(state.workingImageData),
+            rigSource: rigSourceUrl,
             rigTorso: imageDataToPngDataUrl(state.layers.torsoData),
             rigLeftArm: imageDataToPngDataUrl(state.layers.leftArmData),
             rigRightArm: imageDataToPngDataUrl(state.layers.rightArmData),
             rigArmMask: encodeMaskToPngDataUrl(state.armMask || new Uint8Array(w * h), w, h),
-            neutral: imageDataToPngDataUrl(state.workingImageData),
+            neutral: rigSourceUrl,
             ...state.overrideDataUrls
           };
 
@@ -1187,6 +1373,7 @@
           getToast(`保存失败：${err.message || err}`);
         } finally {
           state.busy = false;
+          saveBtn.textContent = origText;
           syncInputsFromState();
         }
       });

@@ -20,12 +20,12 @@
       <nav class="nav-list">
         <button class="nav-item active" data-tab="general">🎛️ 常规与互动</button>
         <button class="nav-item" data-tab="studio">🎨 宠物工坊</button>
-        <button class="nav-item" data-tab="ai">🤖 AI 视觉与生图</button>
+        <button class="nav-item" data-tab="ai">🤖 多 AI 配置中心</button>
       </nav>
 
       <div class="sidebar-tip">
         <div class="tip-title">使用小贴士</div>
-        <p>只需上传 1 张人物图，自动抠图识骨并支持画笔修边、原图切臂或骨骼萌手切换，实时试玩满意即可保存上岗。</p>
+        <p>推荐先在「多 AI 配置中心」绑定好生图 AI 与会话校验 AI，传 1 张图即可自动生成并自检成品，一键保存上岗。</p>
       </div>
     </aside>
 
@@ -198,17 +198,21 @@
       <section class="tab-panel" id="tab-studio">
         <header class="panel-header studio-head-bar">
           <div>
-            <h1>宠物工坊 v3.0 · 单图智能 2D 骨骼</h1>
-            <p>上传 1 张任意背景完整人物图，自动抠图识骨后 60fps 实时驱动全状态与双手，100% 保留原图画风零重绘。</p>
+            <h1>宠物工坊 v3.1 · 双 AI 自检造宠</h1>
+            <p>配置好生图 AI 与会话校验 AI，上传 1 张人物图即可自动体检、生成全套动作并自检打分重绘，出好成品直接保存上岗。</p>
           </div>
           <div class="studio-mode-pills">
             <label class="pill-option">
-              <input type="radio" name="studio-primary-mode" value="rig" checked />
-              <span>🦴 单图智能骨骼（推荐）</span>
+              <input type="radio" name="studio-primary-mode" value="auto" checked />
+              <span>✨ AI 全自动成品（推荐）</span>
+            </label>
+            <label class="pill-option">
+              <input type="radio" name="studio-primary-mode" value="rig" />
+              <span>🦴 单图 2D 骨骼（免生图）</span>
             </label>
             <label class="pill-option">
               <input type="radio" name="studio-primary-mode" value="classic" />
-              <span>📦 经典多图导入（兼容旧版）</span>
+              <span>📦 手动多图导入</span>
             </label>
           </div>
         </header>
@@ -218,7 +222,7 @@
           <div id="pet-roster" class="roster-grid"></div>
         </div>
 
-        <div id="rig-studio-root">
+        <div id="rig-studio-root" class="hidden">
           <div class="card">
             <div class="card-head-row">
               <h2>第 1 步：上传 1 张人物单图（免绿幕 · 免拆部件）</h2>
@@ -238,6 +242,9 @@
                 <div class="upload-actions">
                   <button id="btn-rig-pick-file" type="button" class="btn secondary">选择人物图片...</button>
                   <span id="rig-file-label" class="file-label">尚未选择人物图</span>
+                </div>
+                <div id="rig-validation-banner" class="body-check-banner hidden">
+                  <div id="rig-validation-text" class="body-check-text"></div>
                 </div>
               </div>
 
@@ -394,9 +401,13 @@
           <div class="card">
             <details id="rig-overrides-details" class="optional-slots-wrap">
               <summary>
-                <span>🧩 高阶扩展（可选）：单独上传覆盖表情/动作图（默认全由 2D 骨骼自动驱动）</span>
+                <span>🧩 高阶扩展（可选）：单独或 AI 生成全部 6 个扩展动作（眨眼 / 哈欠 / 发呆 / 伸懒腰 / 拎起 / 探头）</span>
                 <span id="rig-overrides-count" class="ver-badge">0/6 已自定义覆盖</span>
               </summary>
+              <div class="rig-overrides-toolbar">
+                <button id="btn-rig-ai-all-overrides" type="button" class="btn primary btn-xs" disabled>✨ 用生图 AI 一键生成全部 6 个扩展动作</button>
+                <span class="hint-text">基于当前角色人物参考图调用「当前生图 AI」生成扩展动作并自动去背</span>
+              </div>
               <input type="file" id="rig-override-file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
               <div id="rig-overrides-grid" class="rig-overrides-grid"></div>
             </details>
@@ -416,19 +427,14 @@
           </div>
         </div>
 
-        <div id="classic-studio-root" class="hidden">
+        <div id="classic-studio-root">
         <div class="card">
           <div class="card-head-row">
-            <h2>第 1 步：选择工作流与基本信息</h2>
-            <div class="studio-mode-pills">
-              <label class="pill-option">
-                <input type="radio" name="studio-mode" value="ai" checked />
-                <span>✨ AI 逐张补全</span>
-              </label>
-              <label class="pill-option">
-                <input type="radio" name="studio-mode" value="manual" />
-                <span>🧩 手动逐槽上传（无需 AI）</span>
-              </label>
+            <h2>第 1 步：上传 1 张角色参考图（自动入图体检）</h2>
+            <div id="dual-ai-status-bar" class="dual-ai-status-bar">
+              <span id="badge-active-image-ai" class="ver-badge">🎨 生图 AI：未配置</span>
+              <span id="badge-active-chat-ai" class="ver-badge">🧠 会话校验：未配置</span>
+              <button id="btn-goto-ai-tab" type="button" class="btn secondary btn-xs">⚙️ 配置多个 AI</button>
             </div>
           </div>
 
@@ -439,13 +445,16 @@
                 <div id="drop-placeholder" class="drop-placeholder">
                   <div class="upload-icon">🖼️</div>
                   <div class="upload-title">拖入 1 张角色正面参考图</div>
-                  <div class="upload-sub">AI 将按此角色服饰画风补全全身坐姿与专属双臂</div>
+                  <div class="upload-sub">系统将先检验原图可用性，再由双 AI 自动生图打分并对齐成品</div>
                 </div>
               </div>
               <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
               <div class="upload-actions">
                 <button id="btn-pick-file" type="button" class="btn secondary">选择角色参考图...</button>
                 <span id="ref-file-label" class="file-label">尚未选择参考图</span>
+              </div>
+              <div id="ref-validation-banner" class="body-check-banner hidden">
+                <div id="ref-validation-text" class="body-check-text"></div>
               </div>
             </div>
 
@@ -476,15 +485,20 @@
               </div>
 
               <div id="ai-batch-bar" class="ai-batch-bar">
+                <label class="chk-inline">
+                  <input type="checkbox" id="chk-auto-include-extended" checked />
+                  <span>一并生成全部 6 项扩展动作（眨眼 / 哈欠 / 发呆 / 伸懒腰 / 拎起 / 扒墙）</span>
+                </label>
                 <div class="btn-group">
-                  <button id="btn-ai-core" type="button" class="btn primary">✨ AI 补全核心 4 项</button>
-                  <button id="btn-ai-all" type="button" class="btn secondary">🎨 AI 补全全部 8 项</button>
+                  <button id="btn-auto-agentic-build" type="button" class="btn primary">🚀 一键全自动造宠并自检成品</button>
+                  <button id="btn-ai-core" type="button" class="btn secondary">仅生成核心 4 项</button>
+                  <button id="btn-ai-all" type="button" class="btn secondary">无审片补全 10 项</button>
                 </div>
-                <div class="hint-text">生成后不会直接保存，你可先在下方面板逐张审阅、单独重绘，确认后再创建。</div>
+                <div class="hint-text">若已绑定「会话校验 AI」，每张素材生成后都会自动质检打分，不达标最多自动带反馈重绘 2 次。</div>
               </div>
 
               <div id="manual-tip-bar" class="manual-tip-bar hidden">
-                当前为<strong>手动逐槽模式（无需 AI Key）</strong>：点击下方各槽位的「📋 复制提示词」发给 ChatGPT/豆包生图，再逐张「📁 上传替换」，纯色或绿幕底将自动去背。
+                当前为<strong>手动多图导入（兼容模式）</strong>：点击下方各槽位的「📋 复制提示词」或直接拖图上传 10 项素材，纯色或绿幕底将自动去背。
               </div>
 
               <div id="progress-box" class="progress-box hidden">
@@ -492,25 +506,25 @@
                 <div class="progress-track">
                   <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
                 </div>
+                <pre id="auto-review-log" class="auto-review-log hidden"></pre>
               </div>
             </div>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-head-row">
-            <h2>第 2 步：逐张审阅与微调素材</h2>
-            <span class="slot-derive-note">💡 鼠标点击态由「左臂·握鼠标」自动毫秒派生，无需额外生图</span>
-          </div>
-
-          <input type="file" id="slot-file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
-          <div id="core-slots-grid" class="slots-grid"></div>
-
-          <details class="optional-slots-wrap">
+          <details id="classic-slots-details" class="optional-slots-wrap">
             <summary>
-              <span>🧩 可选扩展动作槽位（眨眼 / 伸懒腰 / 拎起 / 扒墙，缺省时安全回退）</span>
-              <span id="optional-ready-count" class="ver-badge">0/4 已就绪</span>
+              <span>🔧 退而其次：查看/替换 10 项分槽素材（核心 4 项 + 全部 6 项扩展动作，支持单张重绘）</span>
+              <span id="optional-ready-count" class="ver-badge">0/6 扩展已就绪</span>
             </summary>
+            <div class="card-head-row" style="margin-top: 12px;">
+              <span class="slot-derive-note">💡 鼠标点击态由「左臂·握鼠标」自动毫秒派生，无需额外生图</span>
+              <button id="btn-ai-extended-only" type="button" class="btn primary btn-xs">✨ 一键生成全部 6 个扩展动作</button>
+            </div>
+            <input type="file" id="slot-file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+            <div id="core-slots-grid" class="slots-grid"></div>
+            <div class="slot-sub-title">扩展表情与动作（眨眼 / 哈欠 / 发呆 / 伸懒腰 / 拎起 / 扒墙）</div>
             <div id="optional-slots-grid" class="slots-grid optional-grid"></div>
           </details>
         </div>
@@ -622,36 +636,71 @@
         </div>
       </section>
 
-      <!-- Tab 3: AI 视觉与生图配置 -->
+      <!-- Tab 3: 多 AI 配置中心 -->
       <section class="tab-panel" id="tab-ai">
         <header class="panel-header">
-          <h1>AI 视觉识骨与生图配置（可选）</h1>
-          <p>用于「单图智能骨骼工坊」识别手绘/二次元人物的 14 个关节点与配色（极低消耗、仅导入时调用一次）。凭据仅保存在本机。</p>
+          <h1>多 AI 配置中心</h1>
+          <p>可自由保存多个不同模型或中转站接口，并分别为「🎨 生图任务」与「🧠 会话校验 / 识骨任务」指定不同 AI。</p>
         </header>
 
         <div class="card">
+          <h2>第 1 步：指定当前工作流使用的 AI</h2>
+          <div class="dual-ai-assign-grid">
+            <div class="input-group">
+              <label>🎨 当前生图 AI（生成宠物主体、双臂与扩展动作）</label>
+              <select id="active-image-ai-select" class="select-input"></select>
+            </div>
+            <div class="input-group">
+              <label>🧠 当前会话 / 校验 AI（原图体检、成品打分纠偏、骨骼识别）</label>
+              <select id="active-chat-ai-select" class="select-input"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h2>第 2 步：已保存的 AI 配置库</h2>
+            <button id="btn-new-ai-profile" type="button" class="btn secondary btn-xs">+ 新增 AI 配置</button>
+          </div>
+          <div id="ai-profiles-list" class="ai-profiles-grid"></div>
+        </div>
+
+        <div class="card">
+          <h2 id="ai-form-title">新增 / 编辑 AI 配置</h2>
+          <input type="hidden" id="ai-profile-id" />
           <div class="form-stack">
-            <div class="input-group">
-              <label>接口服务商</label>
-              <select id="ai-provider" class="select-input">
-                <option value="gemini">Google Gemini（多模态视觉 / 生图）</option>
-                <option value="openai">OpenAI 兼容接口（/chat/completions）</option>
-              </select>
+            <div class="dual-ai-assign-grid">
+              <div class="input-group">
+                <label>配置名称（方便自己识别）</label>
+                <input type="text" id="ai-profile-name" class="text-input" placeholder="例如：生图主力 Gemini / 审片 GPT-4o mini" maxlength="40" />
+              </div>
+              <div class="input-group">
+                <label>用途能力</label>
+                <select id="ai-profile-capability" class="select-input">
+                  <option value="both">🌟 全能（既可生图也可会话校验）</option>
+                  <option value="image">🎨 仅生图模型</option>
+                  <option value="chat">🧠 仅会话 / 视觉校验与识骨</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="dual-ai-assign-grid">
+              <div class="input-group">
+                <label>接口协议</label>
+                <select id="ai-provider" class="select-input">
+                  <option value="gemini">Google Gemini 原生协议</option>
+                  <option value="openai">OpenAI 兼容接口（/v1/...）</option>
+                </select>
+              </div>
+              <div class="input-group">
+                <label>模型名称</label>
+                <input type="text" id="ai-model" class="text-input" placeholder="如 gemini-2.5-flash-image / gemini-2.5-flash / gpt-4o-mini" />
+              </div>
             </div>
 
             <div class="input-group">
-              <label>自定义 API Endpoint（留空则使用官方默认地址）</label>
+              <label>自定义 API Endpoint（留空则使用官方默认地址，支持中转站）</label>
               <input type="text" id="ai-endpoint" class="text-input" placeholder="例如 https://generativelanguage.googleapis.com 或 https://api.openai.com/v1" />
-            </div>
-
-            <div class="input-group">
-              <label>视觉识骨模型（留空自动选用 Gemini 2.5 Flash / GPT-4o mini）</label>
-              <input type="text" id="ai-vision-model" class="text-input" placeholder="例如 gemini-2.5-flash 或 gpt-4o-mini" />
-            </div>
-
-            <div class="input-group">
-              <label>经典多图重绘模型（仅旧版兼容模式使用）</label>
-              <input type="text" id="ai-model" class="text-input" placeholder="Gemini 默认 gemini-2.5-flash-image，OpenAI 默认 gpt-image-1" />
             </div>
 
             <div class="input-group">
@@ -662,9 +711,11 @@
               </div>
             </div>
 
-            <div>
-              <button id="btn-save-ai" class="btn primary">保存 AI 配置</button>
+            <div class="btn-group">
+              <button id="btn-test-ai-profile" type="button" class="btn secondary">🔌 测试连通性</button>
+              <button id="btn-save-ai" type="button" class="btn primary">💾 保存到 AI 库</button>
             </div>
+            <div id="ai-test-result" class="update-status hidden"></div>
           </div>
         </div>
       </section>

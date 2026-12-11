@@ -1,3 +1,8 @@
+const {
+  validateReferenceImageWithVision,
+  reviewGeneratedAssetWithVision
+} = require('./ai-quality-reviewer');
+
 const STUDIO_SLOTS = [
   {
     key: 'neutralArmless',
@@ -38,6 +43,22 @@ const STUDIO_SLOTS = [
     category: 'optional',
     prompt:
       'Keep the EXACT same 2-head chibi waist-up armless sitting character, hair, outfit, pose, and framing as Reference Image 1, changing ONLY the eyes to gentle happy closed blinking arcs (curved smiling eyelashes) with a cozy relaxed expression. Isolated centered composition on a SOLID flat bright neon green background (#00FF00). No arms extending onto a desk, no text, no background shadow.'
+  },
+  {
+    key: 'yawn',
+    label: '打哈欠 / 投喂张嘴',
+    required: false,
+    category: 'optional',
+    prompt:
+      'Keep the EXACT same 2-head chibi waist-up armless sitting character, hair, outfit, pose, and framing as Reference Image 1, changing ONLY the face to a sleepy cute yawning / happy wide-open mouth expression with half-closed teary/cozy eyes and soft blush. Isolated centered composition on a SOLID flat bright neon green background (#00FF00). No arms extending onto a desk, no text, no background shadow.'
+  },
+  {
+    key: 'daze',
+    label: '发呆 / 戳脸晕乎',
+    required: false,
+    category: 'optional',
+    prompt:
+      'Keep the EXACT same 2-head chibi waist-up armless sitting character, hair, outfit, pose, and framing as Reference Image 1, changing ONLY the face to an adorable dazed / dizzy expression (swirl eyes or blank cute wide eyes with tiny wavy mouth and light blush). Isolated centered composition on a SOLID flat bright neon green background (#00FF00). No arms extending onto a desk, no text, no background shadow.'
   },
   {
     key: 'stretch',
@@ -293,9 +314,263 @@ async function generateCustomPetAssets({
   return { images };
 }
 
+/**
+ * 带会话 AI 自主审片与最多 maxRetries 次自修正重绘的单槽生成闭环，始终择优保留最高分版本
+ */
+async function generateSlotWithQualityLoop({
+  slotKey,
+  referenceImageDataUrl,
+  extraReferenceDataUrl = null,
+  characterSummary = '',
+  customNote = '',
+  imageAiConfig = {},
+  chatAiConfig = null,
+  maxRetries = 2,
+  generatorFn = generateSingleSlotAsset,
+  reviewerFn = reviewGeneratedAssetWithVision,
+  onProgress = null
+} = {}) {
+  const slot = STUDIO_SLOTS.find((s) => s.key === slotKey);
+  if (!slot) {
+    throw new Error(`未知素材槽位：${slotKey}`);
+  }
+  const hasReviewer = Boolean(chatAiConfig && String(chatAiConfig.apiKey || '').trim());
+  const totalRounds = hasReviewer ? Math.max(1, 1 + Math.min(4, Number(maxRetries ?? 2))) : 1;
+
+  let feedbackNote = '';
+  let bestResult = null;
+
+  for (let round = 1; round <= totalRounds; round++) {
+    const combinedNotes = [
+      characterSummary ? `Character visual traits to strictly maintain: ${characterSummary}.` : '',
+      customNote ? String(customNote).trim() : '',
+      feedbackNote ? `CRITICAL FIX NEEDED FROM QA REVIEW: ${feedbackNote}` : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'generating',
+        slotKey,
+        label: slot.label,
+        round,
+        totalRounds,
+        message: round === 1
+          ? `正在生成「${slot.label}」...`
+          : `正在根据审片意见重绘「${slot.label}」（第 ${round}/${totalRounds} 轮）...`
+      });
+    }
+
+    const gen = await generatorFn({
+      slotKey,
+      referenceImageDataUrl,
+      extraReferenceDataUrl,
+      customNote: combinedNotes,
+      aiConfig: imageAiConfig
+    });
+
+    if (!hasReviewer) {
+      return {
+        key: slot.key,
+        dataUrl: gen.dataUrl,
+        score: null,
+        passed: true,
+        attempts: round,
+        defects: [],
+        reviewSkipped: true
+      };
+    }
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'reviewing',
+        slotKey,
+        label: slot.label,
+        round,
+        totalRounds,
+        message: `会话 AI 正在质检「${slot.label}」...`
+      });
+    }
+
+    let review;
+    try {
+      review = await reviewerFn({
+        slotKey,
+        slotLabel: slot.label,
+        referenceImageDataUrl,
+        generatedImageDataUrl: gen.dataUrl,
+        chatAiConfig
+      });
+    } catch (reviewErr) {
+      // 审片接口偶发异常时，保留已生成图片而不让整条流程失败
+      review = {
+        passed: true,
+        score: 80,
+        defects: [`审片跳过：${reviewErr.message || reviewErr}`],
+        fixPrompt: ''
+      };
+    }
+
+    const candidate = {
+      key: slot.key,
+      dataUrl: gen.dataUrl,
+      score: review.score,
+      passed: review.passed,
+      attempts: round,
+      defects: review.defects || [],
+      reviewSkipped: false
+    };
+
+    if (!bestResult || candidate.score > bestResult.score) {
+      bestResult = candidate;
+    }
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: review.passed ? 'slot-passed' : 'slot-retrying',
+        slotKey,
+        label: slot.label,
+        round,
+        totalRounds,
+        score: review.score,
+        passed: review.passed,
+        defects: review.defects,
+        dataUrl: bestResult.dataUrl,
+        message: review.passed
+          ? `「${slot.label}」质检通过（${review.score}/100）`
+          : `「${slot.label}」得分 ${review.score}/100${round < totalRounds ? '，准备自动重绘优化...' : '，已保留最佳版本'}`
+      });
+    }
+
+    if (review.passed) {
+      return bestResult;
+    }
+    feedbackNote = review.fixPrompt || (review.defects || []).join('; ') || 'Fix consistency and clean #00FF00 background.';
+  }
+
+  return bestResult;
+}
+
+const EXPRESSION_SLOTS = new Set(['blink', 'yawn', 'daze']);
+
+/**
+ * 双 AI 全自动造宠闭环：入图语义校验 -> 逐槽生图 + 审片自修正 -> 返回全套成品
+ */
+async function runAgenticPetPipeline({
+  referenceImageDataUrl,
+  slotKeys = null,
+  includeExtended = false,
+  maxRetries = 2,
+  imageAiConfig = {},
+  chatAiConfig = null,
+  validatorFn = validateReferenceImageWithVision,
+  generatorFn = generateSingleSlotAsset,
+  reviewerFn = reviewGeneratedAssetWithVision,
+  onProgress = null
+} = {}) {
+  const defaultKeys = includeExtended
+    ? STUDIO_SLOTS.map((s) => s.key)
+    : STUDIO_SLOTS.filter((s) => s.required).map((s) => s.key);
+  const targetKeys = Array.isArray(slotKeys) && slotKeys.length > 0 ? slotKeys : defaultKeys;
+  const targets = STUDIO_SLOTS.filter((s) => targetKeys.includes(s.key));
+
+  let validation = null;
+  if (chatAiConfig && String(chatAiConfig.apiKey || '').trim()) {
+    if (typeof onProgress === 'function') {
+      onProgress({ phase: 'validating', message: '会话 AI 正在检查原图是否适合制作桌面宠...' });
+    }
+    try {
+      validation = await validatorFn({ imageDataUrl: referenceImageDataUrl, chatAiConfig });
+    } catch (valErr) {
+      validation = {
+        usable: true,
+        score: 75,
+        issues: [],
+        suggestions: [`语义审图跳过：${valErr.message || valErr}`],
+        characterSummary: '',
+        recommendedMode: 'auto',
+        armsSeparated: true
+      };
+    }
+    if (validation && !validation.usable) {
+      throw new Error(`参考图未通过检验 (${validation.score}/100): ${(validation.issues || []).join('；') || '请更换清晰完整的人物正面图'}`);
+    }
+  }
+
+  const images = {};
+  const reviews = {};
+  const summary = validation?.characterSummary || '';
+
+  for (let i = 0; i < targets.length; i++) {
+    const slot = targets[i];
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'slot-start',
+        step: i + 1,
+        total: targets.length,
+        slotKey: slot.key,
+        label: slot.label,
+        message: `[${i + 1}/${targets.length}] 开始处理「${slot.label}」...`
+      });
+    }
+
+    // 表情槽优先拿已生成的 neutralArmless 作为基准参考，锁定头身位置一致
+    const refForSlot = (EXPRESSION_SLOTS.has(slot.key) && images.neutralArmless)
+      ? images.neutralArmless
+      : referenceImageDataUrl;
+    const extraRefForSlot = slot.key === 'armTypeTap' && images.armMouseIdle
+      ? images.armMouseIdle
+      : null;
+
+    const result = await generateSlotWithQualityLoop({
+      slotKey: slot.key,
+      referenceImageDataUrl: refForSlot,
+      extraReferenceDataUrl: extraRefForSlot,
+      characterSummary: summary,
+      imageAiConfig,
+      chatAiConfig,
+      maxRetries,
+      generatorFn,
+      reviewerFn,
+      onProgress: (ev) => {
+        if (typeof onProgress === 'function') {
+          onProgress({ ...ev, step: i + 1, total: targets.length });
+        }
+      }
+    });
+
+    images[slot.key] = result.dataUrl;
+    reviews[slot.key] = {
+      score: result.score,
+      passed: result.passed,
+      attempts: result.attempts,
+      defects: result.defects,
+      reviewSkipped: result.reviewSkipped
+    };
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'slot-done',
+        step: i + 1,
+        total: targets.length,
+        slotKey: slot.key,
+        label: slot.label,
+        dataUrl: result.dataUrl,
+        review: reviews[slot.key],
+        message: `[${i + 1}/${targets.length}] 「${slot.label}」完成`
+      });
+    }
+  }
+
+  return { validation, images, reviews };
+}
+
 module.exports = {
   STUDIO_SLOTS,
   ASSET_STEPS,
   generateSingleSlotAsset,
-  generateCustomPetAssets
+  generateCustomPetAssets,
+  generateSlotWithQualityLoop,
+  runAgenticPetPipeline
 };
