@@ -44,6 +44,12 @@ async function bootstrap() {
         engine.triggerReminder(now);
       } else if (cmd.type === 'visitor') {
         engine.triggerVisitor(now);
+      } else if (cmd.type === 'free-action') {
+        engine.triggerFreeAction(cmd.action, now);
+      } else if (cmd.type === 'costume') {
+        engine.setCostume(cmd.costumeId);
+      } else if (cmd.type === 'roam-edge') {
+        engine.stateMachine.strollDir = cmd.side === 'left' ? 1 : -1;
       } else if (cmd.type === 'reload-characters' && Array.isArray(cmd.customCharacters)) {
         engine.loadAssets(cmd.customCharacters);
       } else if (cmd.type === 'update-features' && cmd.features) {
@@ -81,6 +87,56 @@ async function bootstrap() {
     });
   }
 
+  const geminiUi = document.getElementById('gemini-micro-ui');
+  const geminiOrbBtn = document.getElementById('gemini-orb-btn');
+  const geminiPopover = document.getElementById('gemini-popover');
+  const COSTUME_CYCLE = ['none', 'headphones', 'sunglasses', 'crown', 'beret', 'nightcap'];
+  let hoveringGeminiUi = false;
+
+  function syncGeminiUiVisibility() {
+    if (!geminiUi) return;
+    const isGemini = engine.characterId === 'gemini';
+    geminiUi.classList.toggle('hidden', !isGemini);
+    if (!isGemini && geminiPopover) {
+      geminiPopover.classList.add('hidden');
+      hoveringGeminiUi = false;
+    }
+  }
+  syncGeminiUiVisibility();
+
+  if (geminiUi && geminiOrbBtn && geminiPopover) {
+    geminiUi.addEventListener('pointerenter', () => {
+      hoveringGeminiUi = true;
+      scheduleMouseIgnore(false);
+    });
+    geminiUi.addEventListener('pointerleave', () => {
+      hoveringGeminiUi = false;
+    });
+    geminiOrbBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      geminiPopover.classList.toggle('hidden');
+    });
+    geminiPopover.querySelectorAll('[data-gm-action]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.gmAction;
+        const now = performance.now();
+        if (act === 'pat') {
+          engine.triggerPat(now);
+        } else if (act === 'feed') {
+          engine.triggerFeed(now);
+        } else if (act === 'costume') {
+          const cur = engine.stateMachine.activeCostume || 'none';
+          const next = COSTUME_CYCLE[(COSTUME_CYCLE.indexOf(cur) + 1) % COSTUME_CYCLE.length];
+          engine.setCostume(next);
+        } else if (act === 'switch') {
+          if (window.petAPI) window.petAPI.requestSwitchCharacter();
+          else engine.startHandover();
+        }
+      });
+    });
+  }
+
   // 像素级透明穿透 & 实体区自由拖拽 / 拎起 / 摸摸头 / 边缘探头
   let dragging = false;
   let dragMoved = false;
@@ -91,6 +147,26 @@ async function bootstrap() {
   let prevDragScreenX = 0;
   let prevDragTime = 0;
   let lastPointerMoveAt = 0;
+  let ignoreLeaveTimer = null;
+
+  function scheduleMouseIgnore(shouldIgnore) {
+    if (!window.petAPI) return;
+    if (!shouldIgnore) {
+      if (ignoreLeaveTimer) {
+        clearTimeout(ignoreLeaveTimer);
+        ignoreLeaveTimer = null;
+      }
+      window.petAPI.setIgnoreMouse(false);
+      return;
+    }
+    if (dragging || hoveringGeminiUi || ignoreLeaveTimer) return;
+    ignoreLeaveTimer = setTimeout(() => {
+      ignoreLeaveTimer = null;
+      if (!dragging && !hoveringGeminiUi && !globalClickThrough) {
+        window.petAPI.setIgnoreMouse(true);
+      }
+    }, 80);
+  }
 
   function toLogicalCoords(e) {
     const rect = canvas.getBoundingClientRect();
@@ -122,12 +198,12 @@ async function bootstrap() {
 
     if (globalClickThrough || !window.petAPI) return;
     const now = performance.now();
-    if (now - lastPointerMoveAt < 32) return;
+    if (now - lastPointerMoveAt < 16) return;
     lastPointerMoveAt = now;
 
     const pt = toLogicalCoords(e);
     const opaque = engine.isOpaqueAt(pt.x, pt.y);
-    window.petAPI.setIgnoreMouse(!opaque);
+    scheduleMouseIgnore(!opaque);
     if (opaque && engine.stateMachine.dockSide) {
       engine.triggerWallPeek();
     }
@@ -135,7 +211,7 @@ async function bootstrap() {
 
   canvas.addEventListener('pointerleave', () => {
     if (!dragging && !globalClickThrough && window.petAPI) {
-      window.petAPI.setIgnoreMouse(true);
+      scheduleMouseIgnore(true);
     }
   });
 
@@ -143,6 +219,7 @@ async function bootstrap() {
     if (e.button !== 0 || globalClickThrough) return;
     const pt = toLogicalCoords(e);
     if (!engine.isOpaqueAt(pt.x, pt.y)) return;
+    scheduleMouseIgnore(false);
 
     dragging = true;
     dragMoved = false;
@@ -205,14 +282,40 @@ async function bootstrap() {
     }
   });
 
-  // 60fps 渲染主循环
+  // 60fps 渲染主循环（先续订下一帧并捕获单帧异常，彻底杜绝异常导致整窗卡死）
   let lastTime = performance.now();
+  let roamAccum = 0;
   function frame(now) {
+    requestAnimationFrame(frame);
     const dt = (now - lastTime) / 1000;
     lastTime = now;
-    engine.update(dt, now);
-    engine.render();
-    requestAnimationFrame(frame);
+    try {
+      engine.update(dt, now);
+      engine.render();
+      syncGeminiUiVisibility();
+
+      // 可选：沿屏幕底部自由散步（仅自由全身态且开启 freeRoamBottom 时缓慢踱步）
+      const sm = engine.stateMachine;
+      if (
+        window.petAPI?.roamStep
+        && !dragging
+        && sm.features?.freeRoamBottom
+        && sm.lifePhase === 'FREE_IDLE'
+        && sm.freeAction === 'STROLL'
+        && !sm.dockSide
+      ) {
+        roamAccum += sm.strollDir * 32 * Math.min(dt, 0.05);
+        if (Math.abs(roamAccum) >= 1.5) {
+          const step = Math.round(roamAccum);
+          roamAccum -= step;
+          window.petAPI.roamStep(step);
+        }
+      } else {
+        roamAccum = 0;
+      }
+    } catch (err) {
+      console.error('[TapMate] render loop error:', err);
+    }
   }
   requestAnimationFrame(frame);
 }

@@ -57,3 +57,90 @@ export const KEY_ZONE_TARGETS = {
   right: { x: 244, y: 287 },
   space: { x: 266, y: 270 }
 };
+
+export const PRIVACY_KEY_SYMBOLS = ['✦', '♪', '🐾', '♡', '★'];
+
+const SPECIAL_KEY_LABELS = {
+  0x08: '⌫',
+  0x09: 'TAB',
+  0x0d: '↵',
+  0x10: '⇧',
+  0x11: 'CTRL',
+  0x12: 'ALT',
+  0x14: 'CAPS',
+  0x1b: 'ESC',
+  0x20: 'SPC',
+  0x21: 'PGUP',
+  0x22: 'PGDN',
+  0x23: 'END',
+  0x24: 'HOME',
+  0x25: '←',
+  0x26: '↑',
+  0x27: '→',
+  0x28: '↓',
+  0x2d: 'INS',
+  0x2e: 'DEL',
+  0x5b: 'WIN',
+  0x5c: 'WIN',
+  0x6a: '*',
+  0x6b: '+',
+  0x6d: '-',
+  0x6e: '.',
+  0x6f: '/',
+  0xa0: '⇧',
+  0xa1: '⇧',
+  0xa2: 'CTRL',
+  0xa3: 'CTRL',
+  0xa4: 'ALT',
+  0xa5: 'ALT',
+  0xba: ';',
+  0xbb: '=',
+  0xbc: ',',
+  0xbd: '-',
+  0xbe: '.',
+  0xbf: '/',
+  0xc0: '`',
+  0xdb: '[',
+  0xdc: '\\',
+  0xdd: ']',
+  0xde: "'"
+};
+
+/**
+ * 将 Windows 虚拟键码纯本地映射为简洁的圆角浮出键帽文字（仅用于即时渲染，不记录/不上传）。
+ * @param {number} vkCode
+ * @returns {string}
+ */
+export function mapVkToKeyLabel(vkCode) {
+  const code = Number(vkCode);
+  if (!Number.isFinite(code)) return '✦';
+  if (code >= 0x41 && code <= 0x5a) {
+    return String.fromCharCode(code);
+  }
+  if (code >= 0x30 && code <= 0x39) {
+    return String.fromCharCode(code);
+  }
+  if (code >= 0x60 && code <= 0x69) {
+    return String(code - 0x60);
+  }
+  if (code >= 0x70 && code <= 0x7b) {
+    return `F${code - 0x6f}`;
+  }
+  return SPECIAL_KEY_LABELS[code] || '✦';
+}
+
+/**
+ * 按隐私三档模式（'key' | 'symbol' | 'off'）格式化浮出键帽文本。
+ * @param {number} vkCode
+ * @param {'key'|'symbol'|'off'} mode
+ * @param {number} strikeIndex
+ * @returns {string|null}
+ */
+export function formatFloatingKeyText(vkCode, mode = 'key', strikeIndex = 0) {
+  if (mode === 'off') return null;
+  if (mode === 'symbol') {
+    const idx = Math.abs(Number(strikeIndex) || 0) % PRIVACY_KEY_SYMBOLS.length;
+    return PRIVACY_KEY_SYMBOLS[idx];
+  }
+  return mapVkToKeyLabel(vkCode);
+}

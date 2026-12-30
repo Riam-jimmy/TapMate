@@ -343,7 +343,7 @@
   }
 
   /**
-   * 本地智能去背兜底（四角背景聚类 + 外围 BFS 泛洪剥离 + 1-2px 柔边羽化与去白边/绿边）
+   * 本地智能去背兜底（顶部/侧边采样 + 绿幕自动识别 + 外围 BFS 泛洪剥离 + 2px 柔边羽化与绿边净化）
    * 若图片周边本来已是透明通道 (>60% 边缘透明) 且非 force，则保留原图透明像素不误伤
    */
   function smartRemoveBackground(imageData, options = {}) {
@@ -353,17 +353,18 @@
     const featherRange = clamp(Number(options.feather ?? 18), 4, 48);
     const force = Boolean(options.force);
 
-    // 检查四条边界透明比例
+    // 1. 四条边透明比例检测 + 仅从顶部与左右上半边采样背景（避开底边紧贴的头发/衣物）
     let borderTotal = 0;
     let borderTransparent = 0;
     const bgSamples = [];
-    const samplePixel = (x, y) => {
+    const upperLimitY = Math.floor(height * 0.62);
+    const sampleBorder = (x, y, collectBg) => {
       const i = (y * width + x) * 4;
       borderTotal++;
       const a = data[i + 3];
       if (a < 25) {
         borderTransparent++;
-      } else {
+      } else if (collectBg) {
         bgSamples.push([data[i], data[i + 1], data[i + 2]]);
       }
     };
@@ -371,54 +372,101 @@
     const stepX = Math.max(1, Math.floor(width / 48));
     const stepY = Math.max(1, Math.floor(height / 48));
     for (let x = 0; x < width; x += stepX) {
-      samplePixel(x, 0);
-      samplePixel(x, height - 1);
+      sampleBorder(x, 0, true);
+      sampleBorder(x, height - 1, false);
     }
     for (let y = 0; y < height; y += stepY) {
-      samplePixel(0, y);
-      samplePixel(width - 1, y);
+      const collect = y < upperLimitY;
+      sampleBorder(0, y, collect);
+      sampleBorder(width - 1, y, collect);
     }
 
     if (!force && borderTotal > 0 && borderTransparent / borderTotal > 0.6) {
       return createImageData(width, height, out);
     }
-
-    // 量化聚合得到前 4 个边界主背景色簇
-    const buckets = new Map();
-    for (const [r, g, b] of bgSamples) {
-      const key = `${r >> 4}_${g >> 4}_${b >> 4}`;
-      let entry = buckets.get(key);
-      if (!entry) {
-        entry = { r: 0, g: 0, b: 0, count: 0 };
-        buckets.set(key, entry);
-      }
-      entry.r += r;
-      entry.g += g;
-      entry.b += b;
-      entry.count++;
+    if (bgSamples.length === 0) {
+      return createImageData(width, height, out);
     }
-    const clusters = Array.from(buckets.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 4)
-      .map((c) => [c.r / c.count, c.g / c.count, c.b / c.count]);
+
+    // 2. 自动识别绿幕模式，防止角色头发/衣物颜色混入背景色簇
+    const isChromaGreenSample = (r, g, b) => g > 110 && g - Math.max(r, b) > 30;
+    let greenCount = 0;
+    for (const [r, g, b] of bgSamples) {
+      if (isChromaGreenSample(r, g, b)) greenCount++;
+    }
+    const isGreenScreen = greenCount / bgSamples.length >= 0.35;
+
+    const aggregateClusters = (samples) => {
+      const buckets = new Map();
+      for (const [r, g, b] of samples) {
+        const key = `${r >> 4}_${g >> 4}_${b >> 4}`;
+        let entry = buckets.get(key);
+        if (!entry) {
+          entry = { r: 0, g: 0, b: 0, count: 0 };
+          buckets.set(key, entry);
+        }
+        entry.r += r;
+        entry.g += g;
+        entry.b += b;
+        entry.count++;
+      }
+      return Array.from(buckets.values())
+        .sort((a, b) => b.count - a.count)
+        .map((c) => ({
+          r: c.r / c.count,
+          g: c.g / c.count,
+          b: c.b / c.count,
+          count: c.count
+        }));
+    };
+
+    let clusters = [];
+    if (isGreenScreen) {
+      const greenSamples = bgSamples.filter(([r, g, b]) => isChromaGreenSample(r, g, b));
+      clusters = aggregateClusters(greenSamples)
+        .filter((c) => c.g > Math.max(c.r, c.b) + 25)
+        .slice(0, 4);
+    } else {
+      const sorted = aggregateClusters(bgSamples);
+      if (sorted.length > 0) {
+        const primary = sorted[0];
+        clusters.push(primary);
+        for (let k = 1; k < sorted.length && clusters.length < 2; k++) {
+          const cand = sorted[k];
+          const dr = cand.r - primary.r;
+          const dg = cand.g - primary.g;
+          const db = cand.b - primary.b;
+          const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+          if (dist <= 32 || cand.count >= bgSamples.length * 0.3) {
+            clusters.push(cand);
+          }
+        }
+      }
+    }
 
     if (clusters.length === 0) {
       return createImageData(width, height, out);
     }
 
-    const isChromaGreen = (r, g, b) => g > 140 && g - Math.max(r, b) > 48;
     const bgDist = (r, g, b) => {
-      if (isChromaGreen(r, g, b)) return 0;
       let best = Infinity;
       for (let k = 0; k < clusters.length; k++) {
-        const [cr, cg, cb] = clusters[k];
-        const dr = r - cr;
-        const dg = g - cg;
-        const db = b - cb;
+        const c = clusters[k];
+        const dr = r - c.r;
+        const dg = g - c.g;
+        const db = b - c.b;
         const d = Math.sqrt(dr * dr + dg * dg + db * db);
         if (d < best) best = d;
       }
       return best;
+    };
+
+    const isBgPixel = (r, g, b, tol) => {
+      if (isGreenScreen) {
+        if (g > 105 && g - Math.max(r, b) > 28) return true;
+        return g > Math.max(r, b) + 12 && bgDist(r, g, b) <= tol;
+      }
+      return bgDist(r, g, b) <= tol;
     };
 
     const totalPx = width * height;
@@ -428,7 +476,7 @@
     let head = 0;
     let tail = 0;
 
-    const tryEnqueue = (x, y) => {
+    const tryEnqueue = (x, y, maxTol = tolerance) => {
       const idx = y * width + x;
       if (visited[idx]) return;
       visited[idx] = 1;
@@ -438,34 +486,34 @@
         queue[tail++] = idx;
         return;
       }
-      const d = bgDist(out[p], out[p + 1], out[p + 2]);
-      if (d <= tolerance) {
+      if (isBgPixel(out[p], out[p + 1], out[p + 2], maxTol)) {
         removed[idx] = 1;
         out[p + 3] = 0;
         queue[tail++] = idx;
       }
     };
 
+    const bottomTol = isGreenScreen ? tolerance : tolerance * 0.75;
     for (let x = 0; x < width; x++) {
-      tryEnqueue(x, 0);
-      tryEnqueue(x, height - 1);
+      tryEnqueue(x, 0, tolerance);
+      tryEnqueue(x, height - 1, bottomTol);
     }
     for (let y = 1; y < height - 1; y++) {
-      tryEnqueue(0, y);
-      tryEnqueue(width - 1, y);
+      tryEnqueue(0, y, tolerance);
+      tryEnqueue(width - 1, y, tolerance);
     }
 
     while (head < tail) {
       const idx = queue[head++];
       const x = idx % width;
       const y = (idx - x) / width;
-      if (x > 0) tryEnqueue(x - 1, y);
-      if (x + 1 < width) tryEnqueue(x + 1, y);
-      if (y > 0) tryEnqueue(x, y - 1);
-      if (y + 1 < height) tryEnqueue(x, y + 1);
+      if (x > 0) tryEnqueue(x - 1, y, tolerance);
+      if (x + 1 < width) tryEnqueue(x + 1, y, tolerance);
+      if (y > 0) tryEnqueue(x, y - 1, tolerance);
+      if (y + 1 < height) tryEnqueue(x, y + 1, tolerance);
     }
 
-    // 对紧邻被移除背景的前景边缘 1px 做柔羽化与溢色净化
+    // 3. 对紧邻被移除背景的前景边缘 1-2px 做柔羽化与绿幕溢色净化
     const dirs = [-1, 1, -width, width];
     for (let y = 1; y < height - 1; y++) {
       for (let x = 1; x < width - 1; x++) {
@@ -474,26 +522,43 @@
         const p = idx * 4;
         if (out[p + 3] === 0) continue;
 
-        let touchesRemoved = false;
+        let touchesRemoved1px = false;
         for (let k = 0; k < 4; k++) {
           if (removed[idx + dirs[k]]) {
-            touchesRemoved = true;
+            touchesRemoved1px = true;
             break;
           }
         }
-        if (!touchesRemoved) continue;
+        let touchesRemoved2px = touchesRemoved1px;
+        if (!touchesRemoved2px && isGreenScreen) {
+          outer: for (let dy = -2; dy <= 2; dy++) {
+            const ny = y + dy;
+            if (ny < 0 || ny >= height) continue;
+            for (let dx = -2; dx <= 2; dx++) {
+              const nx = x + dx;
+              if (nx < 0 || nx >= width) continue;
+              if (removed[ny * width + nx]) {
+                touchesRemoved2px = true;
+                break outer;
+              }
+            }
+          }
+        }
+        if (!touchesRemoved2px) continue;
 
         const r = out[p];
         const g = out[p + 1];
         const b = out[p + 2];
-        const d = bgDist(r, g, b);
-        if (d < tolerance + featherRange) {
-          const factor = clamp((d - tolerance * 0.65) / (tolerance * 0.35 + featherRange), 0.12, 1);
-          out[p + 3] = Math.round(out[p + 3] * factor);
+        if (touchesRemoved1px && (!isGreenScreen || g > Math.max(r, b) + 12)) {
+          const d = bgDist(r, g, b);
+          if (d < tolerance + featherRange) {
+            const factor = clamp((d - tolerance * 0.65) / (tolerance * 0.35 + featherRange), 0.12, 1);
+            out[p + 3] = Math.round(out[p + 3] * factor);
+          }
         }
         // 绿幕溢色净化
-        if (g > Math.max(r, b) + 18) {
-          out[p + 1] = Math.round(Math.max(r, b) + 10);
+        if (g > Math.max(r, b) + 12) {
+          out[p + 1] = Math.round(Math.max(r, b) + 6);
         }
       }
     }

@@ -4,7 +4,8 @@ const fs = require('fs');
 
 const BUILTIN_CHARACTERS = [
   { id: 'whale', name: '鲸鱼娘' },
-  { id: 'starlight', name: '星光娘' }
+  { id: 'starlight', name: '星光娘' },
+  { id: 'gemini', name: 'Gemini 娘' }
 ];
 
 const SCALE_OPTIONS = [
@@ -69,7 +70,27 @@ function buildContextMenuTemplate(getSettings, actions) {
         { label: '打哈欠', click: () => actions.triggerIdleAction('YAWN') },
         { label: '伸懒腰', click: () => actions.triggerIdleAction('STRETCH') },
         { label: '发呆', click: () => actions.triggerIdleAction('DAZE') },
-        { label: '小憩打盹', click: () => actions.triggerIdleAction('DOZE') }
+        { label: '小憩打盹', click: () => actions.triggerIdleAction('DOZE') },
+        { type: 'separator' },
+        { label: '🧋 全身喝奶茶', click: () => actions.triggerCommand({ type: 'free-action', action: 'SIP_TEA' }) },
+        { label: '🫧 全身吹泡泡', click: () => actions.triggerCommand({ type: 'free-action', action: 'PLAY_BUBBLE' }) },
+        { label: '👀 东张西望', click: () => actions.triggerCommand({ type: 'free-action', action: 'LOOK_AROUND' }) },
+        { label: '🐾 全身小踱步', click: () => actions.triggerCommand({ type: 'free-action', action: 'STROLL' }) },
+        { label: '🙆 全身伸懒腰', click: () => actions.triggerCommand({ type: 'free-action', action: 'STRETCH' }) },
+        { label: '✨ 魔法变装秀', click: () => actions.triggerCommand({ type: 'free-action', action: 'DRESS_UP' }) }
+      ]
+    },
+    {
+      label: '🎀 魔法变装',
+      submenu: [
+        { label: '自动随机变装', type: 'radio', checked: (settings.features?.costumeMode || 'auto') === 'auto', click: () => (actions.setCostumeMode ? actions.setCostumeMode('auto') : actions.triggerCommand({ type: 'costume', costumeId: 'auto' })) },
+        { label: '原版女仆', type: 'radio', checked: settings.features?.costumeMode === 'none', click: () => (actions.setCostumeMode ? actions.setCostumeMode('none') : actions.triggerCommand({ type: 'costume', costumeId: 'none' })) },
+        { type: 'separator' },
+        { label: '🎧 3D 音乐耳机', type: 'radio', checked: settings.features?.costumeMode === 'headphones', click: () => (actions.setCostumeMode ? actions.setCostumeMode('headphones') : actions.triggerCommand({ type: 'costume', costumeId: 'headphones' })) },
+        { label: '🕶️ 酷炫墨镜', type: 'radio', checked: settings.features?.costumeMode === 'sunglasses', click: () => (actions.setCostumeMode ? actions.setCostumeMode('sunglasses') : actions.triggerCommand({ type: 'costume', costumeId: 'sunglasses' })) },
+        { label: '👑 星光小皇冠', type: 'radio', checked: settings.features?.costumeMode === 'crown', click: () => (actions.setCostumeMode ? actions.setCostumeMode('crown') : actions.triggerCommand({ type: 'costume', costumeId: 'crown' })) },
+        { label: '🎀 海军贝雷帽', type: 'radio', checked: settings.features?.costumeMode === 'beret', click: () => (actions.setCostumeMode ? actions.setCostumeMode('beret') : actions.triggerCommand({ type: 'costume', costumeId: 'beret' })) },
+        { label: '🧢 星月睡帽', type: 'radio', checked: settings.features?.costumeMode === 'nightcap', click: () => (actions.setCostumeMode ? actions.setCostumeMode('nightcap') : actions.triggerCommand({ type: 'costume', costumeId: 'nightcap' })) }
       ]
     },
     { type: 'separator' },

@@ -56,8 +56,15 @@ export function easeOutCubic(t) {
 }
 
 export function hexToRgb(hex) {
-  const clean = hex.replace('#', '');
-  const num = parseInt(clean, 16);
+  const safe = typeof hex === 'string' && hex.trim() ? hex.trim() : '#38BDF8';
+  const clean = safe.replace('#', '');
+  const full = clean.length === 3
+    ? clean.split('').map((c) => c + c).join('')
+    : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  if (!Number.isFinite(num)) {
+    return { r: 56, g: 189, b: 248 };
+  }
   return {
     r: (num >> 16) & 255,
     g: (num >> 8) & 255,

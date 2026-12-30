@@ -1,10 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const { normalizeRigData } = require('../shared/rig2d-engine');
+const { normalizeFrameData, MAX_SEQ_FRAMES, VIDEO_CLIP_KEYS, MAX_CLIP_FRAMES } = require('../shared/frame-animator');
+const { normalizeSmoothData } = require('../shared/sleeve-arm-renderer');
 
 const SAFE_ID_RE = /^[a-z0-9_-]{1,40}$/;
 const SAFE_FILE_RE = /^[a-zA-Z0-9_-]{1,64}\.png$/;
-const BUILTIN_IDS = new Set(['whale', 'starlight']);
+const BUILTIN_IDS = new Set(['whale', 'starlight', 'gemini']);
 
 function getDefaultBaseDir() {
   const { app } = require('electron');
@@ -112,8 +114,12 @@ class CharacterStore {
         createdAt: entry.createdAt || stamp,
         updatedAt: stamp,
         theme: entry.theme || {},
-        renderMode: entry.renderMode === 'rig2d' ? 'rig2d' : 'sprites',
+        renderMode: entry.renderMode === 'rig2d'
+          ? 'rig2d'
+          : (entry.renderMode === 'frames' ? 'frames' : (entry.renderMode === 'smooth' ? 'smooth' : 'sprites')),
         ...(entry.rigData ? { rigData: entry.rigData } : {}),
+        ...(entry.frameData ? { frameData: entry.frameData } : {}),
+        ...(entry.smoothData ? { smoothData: entry.smoothData } : {}),
         anchors: entry.anchors || undefined,
         assets
       };
@@ -147,7 +153,9 @@ class CharacterStore {
     const name = String(payload.name || '我的桌宠').trim().slice(0, 24) || '我的桌宠';
     const greeting = String(payload.greeting || '咕噜~ 新伙伴来报到啦！').trim().slice(0, 60);
     const farewell = String(payload.farewell || '下班去喝奶茶咯~').trim().slice(0, 60);
-    const renderMode = payload.renderMode === 'rig2d' ? 'rig2d' : 'sprites';
+    const renderMode = payload.renderMode === 'rig2d'
+      ? 'rig2d'
+      : (payload.renderMode === 'frames' ? 'frames' : (payload.renderMode === 'smooth' ? 'smooth' : 'sprites'));
     const images = { ...(payload.images || {}) };
 
     if (renderMode === 'rig2d') {
@@ -156,6 +164,26 @@ class CharacterStore {
       }
       if (!images.neutral) {
         images.neutral = images.rigSource || images.rigTorso;
+      }
+    } else if (renderMode === 'frames') {
+      if (!images.frameIdle && !images.seq0 && !images.idle_0 && !images.neutral) {
+        throw new Error('2D 帧动画角色必须提供至少 1 张起始帧 (idle_0、frameIdle 或 seq0)');
+      }
+      if (!images.frameIdle && (images.idle_0 || images.seq0)) {
+        images.frameIdle = images.idle_0 || images.seq0;
+      }
+      if (!images.neutral) {
+        images.neutral = images.frameIdle || images.idle_0 || images.seq0;
+      }
+    } else if (renderMode === 'smooth') {
+      if (!images.neutralArmless && !images.neutral) {
+        throw new Error('60fps 丝滑模式必须提供半身正面底图 (neutralArmless 或 neutral)');
+      }
+      if (!images.neutral) {
+        images.neutral = images.neutralArmless;
+      }
+      if (!images.neutralArmless) {
+        images.neutralArmless = images.neutral;
       }
     } else {
       if (!images.neutral && !images.neutralArmless) {
@@ -199,7 +227,17 @@ class CharacterStore {
       'rigTorso',
       'rigLeftArm',
       'rigRightArm',
-      'rigArmMask'
+      'rigArmMask',
+      'frameIdle',
+      'frameTapLeft',
+      'frameTapRight',
+      'frameTapBoth',
+      'frameBlink',
+      'frameYawn',
+      'frameStretch',
+      'frameLifted',
+      ...Array.from({ length: MAX_SEQ_FRAMES }, (_, idx) => `seq${idx}`),
+      ...VIDEO_CLIP_KEYS.flatMap((clipKey) => Array.from({ length: MAX_CLIP_FRAMES }, (_, idx) => `${clipKey}_${idx}`))
     ];
 
     const files = {};
@@ -218,6 +256,8 @@ class CharacterStore {
     const existingIdx = manifest.characters.findIndex((c) => c.id === id);
     const sanitizedAnchors = sanitizeCustomAnchors(payload.anchors);
     const sanitizedRigData = renderMode === 'rig2d' ? normalizeRigData(payload.rigData || {}) : null;
+    const sanitizedFrameData = renderMode === 'frames' ? normalizeFrameData(payload.frameData || {}) : null;
+    const sanitizedSmoothData = renderMode === 'smooth' ? normalizeSmoothData(payload.smoothData || {}) : null;
     const record = {
       id,
       name,
@@ -228,6 +268,8 @@ class CharacterStore {
       theme: payload.theme || {},
       renderMode,
       ...(sanitizedRigData ? { rigData: sanitizedRigData } : {}),
+      ...(sanitizedFrameData ? { frameData: sanitizedFrameData } : {}),
+      ...(sanitizedSmoothData ? { smoothData: sanitizedSmoothData } : {}),
       ...(sanitizedAnchors ? { anchors: sanitizedAnchors } : {}),
       files
     };

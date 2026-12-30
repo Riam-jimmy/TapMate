@@ -8,7 +8,35 @@
 </head>
 <body>
   <canvas id="pet-canvas" width="420" height="380"></canvas>
+  <div id="gemini-micro-ui" class="gemini-micro-ui hidden" aria-label="Gemini 娘快捷面板">
+    <button id="gemini-orb-btn" class="gemini-orb-btn" type="button" title="展开 Gemini 娘星芒小面板">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+        <defs>
+          <linearGradient id="gmSparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#60A5FA" />
+            <stop offset="50%" stop-color="#A78BFA" />
+            <stop offset="100%" stop-color="#F472B6" />
+          </linearGradient>
+        </defs>
+        <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z" fill="url(#gmSparkGrad)" />
+      </svg>
+    </button>
+    <div id="gemini-popover" class="gemini-popover hidden">
+      <div class="gemini-pop-head">
+        <span class="gemini-pop-dot"></span>
+        <span class="gemini-pop-title">✦ Gemini 娘</span>
+      </div>
+      <div class="gemini-pop-actions">
+        <button type="button" class="gm-chip" data-gm-action="pat" title="摸摸头">💕 摸头</button>
+        <button type="button" class="gm-chip" data-gm-action="costume" title="切换魔法配饰">👑 换装</button>
+        <button type="button" class="gm-chip" data-gm-action="feed" title="投喂星星糖">🍬 投喂</button>
+        <button type="button" class="gm-chip" data-gm-action="switch" title="换下一位伙伴">🔄 换班</button>
+      </div>
+    </div>
+  </div>
   <script src="../shared/rig2d-engine.js"></script>
+  <script src="../shared/frame-animator.js"></script>
+  <script src="../shared/sleeve-arm-renderer.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

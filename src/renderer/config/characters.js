@@ -71,7 +71,35 @@ export const CHARACTERS = {
     greeting: '咕噜噜~ 交给我吧！',
     farewell: '下班游走啦~',
     builtin: true,
+    renderMode: 'unified',
     assets: {
+      unifiedIdle: '../../assets/characters/whale/unified/idle.png',
+      unifiedBlink: '../../assets/characters/whale/unified/blink.png',
+      unifiedTypeLeft: '../../assets/characters/whale/unified/type_left.png',
+      unifiedTypeRight: '../../assets/characters/whale/unified/type_right.png',
+      unifiedMouseClickL: '../../assets/characters/whale/unified/mouse_click_l.png',
+      unifiedMouseClickR: '../../assets/characters/whale/unified/mouse_click_r.png',
+      unifiedYawn: '../../assets/characters/whale/unified/yawn.png',
+      unifiedDaze: '../../assets/characters/whale/unified/daze.png',
+      unifiedIdleBody: '../../assets/characters/whale/unified/idle_body.png',
+      unifiedBlinkBody: '../../assets/characters/whale/unified/blink_body.png',
+      unifiedYawnBody: '../../assets/characters/whale/unified/yawn_body.png',
+      unifiedDazeBody: '../../assets/characters/whale/unified/daze_body.png',
+      unifiedMouseArmIdle: '../../assets/characters/whale/unified/mouse_arm_idle.png',
+      unifiedMouseArmClickL: '../../assets/characters/whale/unified/mouse_arm_click_l.png',
+      unifiedMouseArmClickR: '../../assets/characters/whale/unified/mouse_arm_click_r.png',
+      unifiedTypingBodyIdle: '../../assets/characters/whale/unified/typing_body_idle.png',
+      unifiedTypingBodyBlink: '../../assets/characters/whale/unified/typing_body_blink.png',
+      unifiedTypingBodyYawn: '../../assets/characters/whale/unified/typing_body_yawn.png',
+      unifiedTypingBodyDaze: '../../assets/characters/whale/unified/typing_body_daze.png',
+      unifiedTypeArmLeft: '../../assets/characters/whale/unified/type_arm_left.png',
+      unifiedTypeArmRight: '../../assets/characters/whale/unified/type_arm_right.png',
+      fullStand: '../../assets/characters/whale/full/stand.png',
+      fullSipTea: '../../assets/characters/whale/full/sip_tea.png',
+      fullStretch: '../../assets/characters/whale/full/stretch.png',
+      fullBlink: '../../assets/characters/whale/full/blink.png',
+      fullYawn: '../../assets/characters/whale/full/yawn.png',
+      fullDaze: '../../assets/characters/whale/full/daze.png',
       neutral: '../../assets/characters/whale/neutral.png',
       blink: '../../assets/characters/whale/blink.png',
       yawn: '../../assets/characters/whale/yawn.png',
@@ -93,6 +121,69 @@ export const CHARACTERS = {
       armTypeHover: '../../assets/characters/whale/arm_type_hover.png',
       armTypeTap: '../../assets/characters/whale/arm_type_tap.png',
       accessory: '../../assets/characters/whale/tail.png'
+    },
+    unifiedConfig: {
+      centerX: 210,
+      bottomY: 364,
+      drawSize: 336,
+      keyBadgeY: 274,
+      keyBadgeLeftX: 168,
+      keyBadgeRightX: 248,
+      mouseClickLeft: { x: 123, y: 321 },
+      mouseClickRight: { x: 109, y: 320 },
+      mouseTiltMaxRad: 0.032,
+      workHeadAnchor: { x: -2, y: -214, scale: 0.86 },
+      fullHeadAnchor: { x: -1, y: -222, scale: 0.78 },
+      workEyeAnchor: { x: -2.6, y: -180.5, scale: 0.90 },
+      fullEyeAnchor: { x: 0, y: -191.3, scale: 0.82 },
+      stretchEyeAnchor: { x: 0, y: -165.8, scale: 0.86 },
+      costumePlacements: {
+        nightcap: {
+          work: { x: -2, y: -252, w: 170, h: 158, rot: -0.22, pivotX: 0.35, pivotY: 0.61 },
+          full: { x: -2, y: -244, w: 138, h: 130, rot: -0.20, pivotX: 0.35, pivotY: 0.61 },
+          stretch: { x: -2, y: -246, w: 136, h: 128, rot: -0.19, pivotX: 0.35, pivotY: 0.61 }
+        },
+        beret: {
+          work: { x: -2, y: -248, w: 142, h: 142, rot: -0.12, pivotX: 0.50, pivotY: 0.72 },
+          full: { x: -2, y: -242, w: 118, h: 118, rot: -0.12, pivotX: 0.50, pivotY: 0.72 },
+          stretch: { x: -1, y: -243, w: 118, h: 118, rot: -0.10, pivotX: 0.50, pivotY: 0.72 }
+        },
+        crown: {
+          work: { x: -1, y: -255, w: 88, h: 88, rot: 0.03, pivotX: 0.50, pivotY: 0.74 },
+          full: { x: -1, y: -249, w: 74, h: 74, rot: 0.03, pivotX: 0.50, pivotY: 0.74 },
+          stretch: { x: 0, y: -251, w: 74, h: 74, rot: 0.03, pivotX: 0.50, pivotY: 0.74 }
+        },
+        headphones: {
+          work: { x: -2, y: -206, w: 196, h: 196, rot: 0, pivotX: 0.50, pivotY: 0.52 },
+          full: { x: -1, y: -206, w: 162, h: 162, rot: 0, pivotX: 0.50, pivotY: 0.52 },
+          stretch: { x: -1, y: -206, w: 160, h: 160, rot: 0, pivotX: 0.50, pivotY: 0.52 }
+        },
+        sunglasses: {
+          work: { x: -2.6, y: -181.5, w: 108, h: 108, rot: 0, pivotX: 0.50, pivotY: 0.50 },
+          full: { x: 0, y: -191.5, w: 92, h: 92, rot: 0, pivotX: 0.50, pivotY: 0.50 },
+          stretch: { x: 0, y: -191.5, w: 92, h: 92, rot: 0, pivotX: 0.50, pivotY: 0.50 }
+        }
+      },
+      mouseArmRig: {
+        elbow: { x: 178, y: 370 },
+        wrist: { x: 137, y: 426 },
+        box: { x0: 66, y0: 356, x1: 202, y1: 492 },
+        minDx: -24,
+        maxDx: 4,
+        minDy: -12,
+        maxDy: 12,
+        handRotFactor: 0.32
+      },
+      typingArmRig: {
+        elbowY: 372,
+        wristY: 424,
+        armBottomY: 460,
+        restDy: -12,
+        strikeDy: 2.5,
+        leftGlowCenter: { x: 184, y: 444 },
+        rightGlowCenter: { x: 318, y: 444 }
+      },
+      outfits: {}
     },
     accessoryType: 'tail',
     theme: {
@@ -138,7 +229,35 @@ export const CHARACTERS = {
     greeting: '星光接班啦 ✨',
     farewell: '去宇宙打盹咯~',
     builtin: true,
+    renderMode: 'unified',
     assets: {
+      unifiedIdle: '../../assets/characters/starlight/unified/idle.png',
+      unifiedBlink: '../../assets/characters/starlight/unified/blink.png',
+      unifiedTypeLeft: '../../assets/characters/starlight/unified/type_left.png',
+      unifiedTypeRight: '../../assets/characters/starlight/unified/type_right.png',
+      unifiedMouseClickL: '../../assets/characters/starlight/unified/mouse_click_l.png',
+      unifiedMouseClickR: '../../assets/characters/starlight/unified/mouse_click_r.png',
+      unifiedYawn: '../../assets/characters/starlight/unified/yawn.png',
+      unifiedDaze: '../../assets/characters/starlight/unified/daze.png',
+      unifiedIdleBody: '../../assets/characters/starlight/unified/idle_body.png',
+      unifiedBlinkBody: '../../assets/characters/starlight/unified/blink_body.png',
+      unifiedYawnBody: '../../assets/characters/starlight/unified/yawn_body.png',
+      unifiedDazeBody: '../../assets/characters/starlight/unified/daze_body.png',
+      unifiedMouseArmIdle: '../../assets/characters/starlight/unified/mouse_arm_idle.png',
+      unifiedMouseArmClickL: '../../assets/characters/starlight/unified/mouse_arm_click_l.png',
+      unifiedMouseArmClickR: '../../assets/characters/starlight/unified/mouse_arm_click_r.png',
+      unifiedTypingBodyIdle: '../../assets/characters/starlight/unified/typing_body_idle.png',
+      unifiedTypingBodyBlink: '../../assets/characters/starlight/unified/typing_body_blink.png',
+      unifiedTypingBodyYawn: '../../assets/characters/starlight/unified/typing_body_yawn.png',
+      unifiedTypingBodyDaze: '../../assets/characters/starlight/unified/typing_body_daze.png',
+      unifiedTypeArmLeft: '../../assets/characters/starlight/unified/type_arm_left.png',
+      unifiedTypeArmRight: '../../assets/characters/starlight/unified/type_arm_right.png',
+      fullStand: '../../assets/characters/starlight/full/stand.png',
+      fullStretch: '../../assets/characters/starlight/full/stretch.png',
+      fullSipTea: '../../assets/characters/starlight/full/sip_tea.png',
+      fullBlink: '../../assets/characters/starlight/full/blink.png',
+      fullYawn: '../../assets/characters/starlight/full/yawn.png',
+      fullDaze: '../../assets/characters/starlight/full/daze.png',
       neutral: '../../assets/characters/starlight/neutral.png',
       blink: '../../assets/characters/starlight/blink.png',
       yawn: '../../assets/characters/starlight/yawn.png',
@@ -160,6 +279,69 @@ export const CHARACTERS = {
       armTypeHover: '../../assets/characters/starlight/arm_type_hover.png',
       armTypeTap: '../../assets/characters/starlight/arm_type_tap.png',
       accessory: '../../assets/characters/starlight/halo.png'
+    },
+    unifiedConfig: {
+      centerX: 210,
+      bottomY: 364,
+      drawSize: 336,
+      keyBadgeY: 274,
+      keyBadgeLeftX: 168,
+      keyBadgeRightX: 248,
+      mouseClickLeft: { x: 123, y: 321 },
+      mouseClickRight: { x: 109, y: 320 },
+      mouseTiltMaxRad: 0.032,
+      workHeadAnchor: { x: -2, y: -214, scale: 0.86 },
+      fullHeadAnchor: { x: -1, y: -224, scale: 0.78 },
+      workEyeAnchor: { x: -3.9, y: -184.4, scale: 0.90 },
+      fullEyeAnchor: { x: -0.9, y: -193.7, scale: 0.78 },
+      stretchEyeAnchor: { x: -0.9, y: -193.7, scale: 0.78 },
+      costumePlacements: {
+        nightcap: {
+          work: { x: -2, y: -250, w: 168, h: 156, rot: -0.21, pivotX: 0.35, pivotY: 0.61 },
+          full: { x: -1, y: -250, w: 138, h: 130, rot: -0.20, pivotX: 0.35, pivotY: 0.61 },
+          stretch: { x: -2, y: -252, w: 138, h: 130, rot: -0.19, pivotX: 0.35, pivotY: 0.61 }
+        },
+        beret: {
+          work: { x: -2, y: -249, w: 142, h: 142, rot: -0.11, pivotX: 0.50, pivotY: 0.72 },
+          full: { x: -1, y: -248, w: 118, h: 118, rot: -0.11, pivotX: 0.50, pivotY: 0.72 },
+          stretch: { x: -2, y: -250, w: 118, h: 118, rot: -0.10, pivotX: 0.50, pivotY: 0.72 }
+        },
+        crown: {
+          work: { x: -2, y: -252, w: 88, h: 88, rot: 0.03, pivotX: 0.50, pivotY: 0.74 },
+          full: { x: -1, y: -253, w: 74, h: 74, rot: 0.03, pivotX: 0.50, pivotY: 0.74 },
+          stretch: { x: -2, y: -255, w: 74, h: 74, rot: 0.03, pivotX: 0.50, pivotY: 0.74 }
+        },
+        headphones: {
+          work: { x: -3, y: -208, w: 196, h: 196, rot: 0, pivotX: 0.50, pivotY: 0.52 },
+          full: { x: -1, y: -210, w: 162, h: 162, rot: 0, pivotX: 0.50, pivotY: 0.52 },
+          stretch: { x: -2, y: -212, w: 160, h: 160, rot: 0, pivotX: 0.50, pivotY: 0.52 }
+        },
+        sunglasses: {
+          work: { x: -3.9, y: -185.0, w: 108, h: 108, rot: 0, pivotX: 0.50, pivotY: 0.50 },
+          full: { x: -0.9, y: -193.7, w: 92, h: 92, rot: 0, pivotX: 0.50, pivotY: 0.50 },
+          stretch: { x: -0.9, y: -193.7, w: 92, h: 92, rot: 0, pivotX: 0.50, pivotY: 0.50 }
+        }
+      },
+      mouseArmRig: {
+        elbow: { x: 178, y: 370 },
+        wrist: { x: 137, y: 426 },
+        box: { x0: 66, y0: 356, x1: 202, y1: 492 },
+        minDx: -24,
+        maxDx: 4,
+        minDy: -12,
+        maxDy: 12,
+        handRotFactor: 0.32
+      },
+      typingArmRig: {
+        elbowY: 372,
+        wristY: 424,
+        armBottomY: 460,
+        restDy: -12,
+        strikeDy: 2.5,
+        leftGlowCenter: { x: 184, y: 444 },
+        rightGlowCenter: { x: 318, y: 444 }
+      },
+      outfits: {}
     },
     accessoryType: 'halo',
     theme: {
@@ -198,6 +380,148 @@ export const CHARACTERS = {
       accessory: { x: 210, y: 96, width: 132, height: 132, pivotX: 0.5, pivotY: 0.5 },
       fullArms: SHARED_FULL_ARMS
     }
+  },
+  gemini: {
+    id: 'gemini',
+    name: 'Gemini 娘',
+    greeting: 'Sparkle Multimodal ✦ Nyan!',
+    farewell: '星芒折叠中~ 下次见！',
+    builtin: true,
+    renderMode: 'unified',
+    uiBadge: 'gemini',
+    assets: {
+      unifiedIdle: '../../assets/characters/gemini/unified/idle.png',
+      unifiedBlink: '../../assets/characters/gemini/unified/blink.png',
+      unifiedTypeLeft: '../../assets/characters/gemini/unified/type_left.png',
+      unifiedTypeRight: '../../assets/characters/gemini/unified/type_right.png',
+      unifiedMouseClickL: '../../assets/characters/gemini/unified/mouse_click_l.png',
+      unifiedMouseClickR: '../../assets/characters/gemini/unified/mouse_click_r.png',
+      unifiedYawn: '../../assets/characters/gemini/unified/yawn.png',
+      unifiedDaze: '../../assets/characters/gemini/unified/daze.png',
+      unifiedIdleBody: '../../assets/characters/gemini/unified/idle_body.png',
+      unifiedBlinkBody: '../../assets/characters/gemini/unified/blink_body.png',
+      unifiedYawnBody: '../../assets/characters/gemini/unified/yawn_body.png',
+      unifiedDazeBody: '../../assets/characters/gemini/unified/daze_body.png',
+      unifiedMouseArmIdle: '../../assets/characters/gemini/unified/mouse_arm_idle.png',
+      unifiedMouseArmClickL: '../../assets/characters/gemini/unified/mouse_arm_click_l.png',
+      unifiedMouseArmClickR: '../../assets/characters/gemini/unified/mouse_arm_click_r.png',
+      unifiedTypingBodyIdle: '../../assets/characters/gemini/unified/typing_body_idle.png',
+      unifiedTypingBodyBlink: '../../assets/characters/gemini/unified/typing_body_blink.png',
+      unifiedTypingBodyYawn: '../../assets/characters/gemini/unified/typing_body_yawn.png',
+      unifiedTypingBodyDaze: '../../assets/characters/gemini/unified/typing_body_daze.png',
+      unifiedTypeArmLeft: '../../assets/characters/gemini/unified/type_arm_left.png',
+      unifiedTypeArmRight: '../../assets/characters/gemini/unified/type_arm_right.png',
+      fullStand: '../../assets/characters/gemini/full/stand.png',
+      fullStretch: '../../assets/characters/gemini/full/stretch.png',
+      fullSipTea: '../../assets/characters/gemini/full/sip_tea.png',
+      fullBlink: '../../assets/characters/gemini/full/blink.png',
+      fullYawn: '../../assets/characters/gemini/full/yawn.png',
+      fullDaze: '../../assets/characters/gemini/full/daze.png',
+      neutral: '../../assets/characters/gemini/unified/idle.png',
+      blink: '../../assets/characters/gemini/unified/blink.png',
+      yawn: '../../assets/characters/gemini/unified/yawn.png',
+      daze: '../../assets/characters/gemini/unified/daze.png',
+      lifted: '../../assets/characters/gemini/full/stand.png'
+    },
+    unifiedConfig: {
+      centerX: 210,
+      bottomY: 364,
+      drawSize: 336,
+      keyBadgeY: 274,
+      keyBadgeLeftX: 168,
+      keyBadgeRightX: 248,
+      mouseClickLeft: { x: 126, y: 318 },
+      mouseClickRight: { x: 112, y: 318 },
+      mouseTiltMaxRad: 0.032,
+      workHeadAnchor: { x: -2, y: -214, scale: 0.86 },
+      fullHeadAnchor: { x: 2, y: -234, scale: 0.76 },
+      workEyeAnchor: { x: -2.9, y: -179.7, scale: 0.88 },
+      fullEyeAnchor: { x: 3.1, y: -206.3, scale: 0.72 },
+      stretchEyeAnchor: { x: 3.1, y: -206.3, scale: 0.72 },
+      costumePlacements: {
+        nightcap: {
+          work: { x: -4, y: -249, w: 132, h: 126, rot: -0.24, pivotX: 0.35, pivotY: 0.61 },
+          full: { x: 0, y: -256, w: 112, h: 108, rot: -0.22, pivotX: 0.35, pivotY: 0.61 },
+          stretch: { x: -1, y: -255, w: 116, h: 110, rot: -0.21, pivotX: 0.35, pivotY: 0.61 }
+        },
+        beret: {
+          work: { x: -3, y: -245, w: 116, h: 116, rot: -0.14, pivotX: 0.50, pivotY: 0.72 },
+          full: { x: 1, y: -254, w: 98, h: 98, rot: -0.14, pivotX: 0.50, pivotY: 0.72 },
+          stretch: { x: 0, y: -253, w: 100, h: 100, rot: -0.12, pivotX: 0.50, pivotY: 0.72 }
+        },
+        crown: {
+          work: { x: -3, y: -253, w: 78, h: 78, rot: 0.03, pivotX: 0.50, pivotY: 0.74 },
+          full: { x: 1, y: -260, w: 66, h: 66, rot: 0.03, pivotX: 0.50, pivotY: 0.74 },
+          stretch: { x: 0, y: -258, w: 68, h: 68, rot: 0.03, pivotX: 0.50, pivotY: 0.74 }
+        },
+        headphones: {
+          work: { x: -3, y: -202, w: 184, h: 184, rot: 0, pivotX: 0.50, pivotY: 0.52 },
+          full: { x: 2, y: -218, w: 150, h: 150, rot: 0, pivotX: 0.50, pivotY: 0.52 },
+          stretch: { x: 1, y: -218, w: 150, h: 150, rot: 0, pivotX: 0.50, pivotY: 0.52 }
+        },
+        sunglasses: {
+          work: { x: -2.9, y: -180.0, w: 104, h: 104, rot: 0, pivotX: 0.50, pivotY: 0.50 },
+          full: { x: 3.1, y: -206.3, w: 84, h: 84, rot: 0, pivotX: 0.50, pivotY: 0.50 },
+          stretch: { x: 3.1, y: -206.3, w: 84, h: 84, rot: 0, pivotX: 0.50, pivotY: 0.50 }
+        }
+      },
+      mouseArmRig: {
+        elbow: { x: 168, y: 392 },
+        wrist: { x: 132, y: 432 },
+        box: { x0: 90, y0: 384, x1: 192, y1: 482 },
+        minDx: -18,
+        maxDx: 4,
+        minDy: -8,
+        maxDy: 8,
+        handRotFactor: 0.28
+      },
+      typingArmRig: {
+        elbowY: 382,
+        wristY: 422,
+        armBottomY: 452,
+        restDy: -4,
+        strikeDy: 2.0,
+        leftGlowCenter: { x: 215, y: 442 },
+        rightGlowCenter: { x: 308, y: 442 }
+      },
+      outfits: {}
+    },
+    accessoryType: 'halo',
+    theme: {
+      deskTop: '#EEF2FF',
+      deskEdge: '#C7D2FE',
+      deskOutline: '#1E2048',
+      keyboardBody: '#1E2048',
+      keyboardTrim: '#8A6BFF',
+      keycapIdle: '#F5F3FF',
+      keycapIdleBorder: '#C4B5FD',
+      keycapActive: '#6B7BFF',
+      keycapGlow: 'rgba(138, 107, 255, 0.78)',
+      mousepad: '#EDE9FE',
+      mousepadBorder: '#8A6BFF',
+      mouseBody: '#FDFBFF',
+      mouseAccent: '#818CF8',
+      mouseOutline: '#1E2048',
+      sleeveMain: '#282654',
+      sleeveLight: '#49428C',
+      sleeveDark: '#1A1838',
+      sleeveGold: '#FDE047',
+      sleeveTrim: '#E699FF',
+      laceColor: '#FFFFFF',
+      laceShade: '#EBE6FF',
+      bowColor: '#8A6BFF',
+      skin: '#FFF0EC',
+      skinShade: '#F8C4CE',
+      outline: '#1E2048',
+      particleType: 'star',
+      particleColors: ['#6B7BFF', '#8A6BFF', '#D27BFF', '#F472B6', '#FDE047'],
+      rightClickColor: '#F472B6',
+      rightClickGlow: 'rgba(244, 114, 182, 0.36)'
+    },
+    anchors: {
+      ...SHARED_BODY_ANCHORS,
+      accessory: { x: 210, y: 96, width: 132, height: 132, pivotX: 0.5, pivotY: 0.5 }
+    }
   }
 };
 
@@ -225,10 +549,24 @@ export function registerCustomCharacters(list = []) {
         typeTap: { ...SHARED_FULL_ARMS.typeTap, ...(customFull?.typeTap || {}) }
       };
     }
+    const rawTheme = item.theme && typeof item.theme === 'object' ? item.theme : {};
+    const mergedTheme = {
+      ...CHARACTERS.whale.theme,
+      ...rawTheme,
+      particleType: rawTheme.particleType || CHARACTERS.whale.theme.particleType,
+      particleColors: (Array.isArray(rawTheme.particleColors) && rawTheme.particleColors.length >= 2)
+        ? rawTheme.particleColors
+        : CHARACTERS.whale.theme.particleColors
+    };
     CUSTOM_CHARACTERS[item.id] = {
       ...item,
-      renderMode: item.renderMode === 'rig2d' ? 'rig2d' : 'sprites',
+      theme: mergedTheme,
+      renderMode: item.renderMode === 'rig2d'
+        ? 'rig2d'
+        : (item.renderMode === 'frames' ? 'frames' : (item.renderMode === 'smooth' ? 'smooth' : 'sprites')),
       ...(item.rigData ? { rigData: item.rigData } : {}),
+      ...(item.frameData ? { frameData: item.frameData } : {}),
+      ...(item.smoothData ? { smoothData: item.smoothData } : {}),
       builtin: false,
       anchors: baseAnchors
     };
@@ -237,6 +575,18 @@ export function registerCustomCharacters(list = []) {
 
 export function isRig2DCharacter(character) {
   return Boolean(character && character.renderMode === 'rig2d' && character.rigData);
+}
+
+export function isFramePetCharacter(character) {
+  return Boolean(character && character.renderMode === 'frames');
+}
+
+export function isSmoothPetCharacter(character) {
+  return Boolean(character && character.renderMode === 'smooth');
+}
+
+export function isUnifiedCharacter(character) {
+  return Boolean(character && character.renderMode === 'unified' && character.assets?.unifiedIdle);
 }
 
 export function getAllCharacters() {
@@ -252,7 +602,7 @@ export function getCharacter(id) {
 }
 
 export function hasFullArmSprites(character, sprites) {
-  if (isRig2DCharacter(character)) {
+  if (isRig2DCharacter(character) || isFramePetCharacter(character) || isSmoothPetCharacter(character)) {
     return false;
   }
   return Boolean(

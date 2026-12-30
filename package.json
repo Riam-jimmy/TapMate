@@ -1,7 +1,7 @@
 {
   "name": "tapmate",
-  "version": "3.1.0",
-  "description": "TapMate - Bongo Cat 风格桌面键鼠映射宠物（鲸鱼娘 & 星光反重力小精灵女仆）",
+  "version": "4.3.0",
+  "description": "TapMate - 双形态活体桌面键鼠映射宠物（鲸鱼娘 / 星光娘 / Gemini 娘 + 5 款原画级主题魔法变装）",
   "main": "src/main/main.js",
   "scripts": {
     "build:hook": "powershell -ExecutionPolicy Bypass -File scripts/build-hook.ps1",
@@ -21,6 +21,7 @@
     "files": [
       "src/**/*",
       "assets/characters/**/*",
+      "assets/costumes/**/*",
       "assets/tray-icon.png",
       "package.json"
     ],

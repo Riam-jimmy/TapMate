@@ -8,7 +8,12 @@ const {
   generateCustomPetAssets,
   generateSingleSlotAsset,
   generateSlotWithQualityLoop,
-  runAgenticPetPipeline
+  runAgenticPetPipeline,
+  generateSpriteSheetWithReview,
+  SPRITE_SHEET_PROMPTS,
+  ANCHORED_FRAME_PROMPTS,
+  generateAnchoredFrameRaw,
+  generateAnchoredFrameSetWithReview
 } = require('./ai-pet-generator');
 const {
   migrateLegacyAiConfig,
@@ -18,7 +23,17 @@ const {
   setActiveAiProfile,
   testAiProfileConnection
 } = require('./ai-profile-store');
-const { validateReferenceImageWithVision } = require('./ai-quality-reviewer');
+const {
+  validateReferenceImageWithVision,
+  validateGreenScreenBaseWithVision,
+  SPRITE_SHEET_REVIEW_PROMPTS,
+  ANCHORED_FRAME_REVIEW_PROMPTS,
+  analyzeCharacterStyleWithVision
+} = require('./ai-quality-reviewer');
+const {
+  DEFAULT_VIDEO_PROMPTS,
+  generateActionVideoClip
+} = require('./ai-video-generator');
 const { detectSkeletonWithVision } = require('./rig-vision');
 const { BgModelManager } = require('./bg-remover');
 const { AppUpdater } = require('./auto-updater');
@@ -33,7 +48,11 @@ const DEFAULT_FEATURES = {
   feeding: true,
   breakReminder: true,
   visitorAndNightCap: true,
-  forceNightCap: false
+  forceNightCap: false,
+  floatingKeyBadge: 'key',
+  freeIdleDelaySec: 5,
+  freeRoamBottom: false,
+  costumeMode: 'auto'
 };
 
 const DEFAULT_AI_CONFIG = {
@@ -262,7 +281,7 @@ function applyDockSide(side, { nudgeIfUndocked = false } = {}) {
 
 function getAllAvailableIds() {
   const customIds = characterStore.listCustomCharacters().map((c) => c.id);
-  return ['whale', 'starlight', ...customIds];
+  return ['whale', 'starlight', 'gemini', ...customIds];
 }
 
 function switchCharacter(targetId = null) {
@@ -422,6 +441,19 @@ function setupTray() {
     triggerPat: () => {
       sendPetCommand({ type: 'pat' });
     },
+    setCostumeMode: (costumeId) => {
+      const valid = ['auto', 'none', 'headphones', 'sunglasses', 'crown', 'beret', 'nightcap'];
+      const next = valid.includes(costumeId) ? costumeId : 'auto';
+      settings.features = {
+        ...DEFAULT_FEATURES,
+        ...(settings.features || {}),
+        costumeMode: next
+      };
+      saveSettings();
+      sendPetCommand({ type: 'costume', costumeId: next });
+      syncSettingsToRenderer();
+      if (trayManager) trayManager.refreshMenu();
+    },
     setDockSide: (side) => {
       applyDockSide(side, { nudgeIfUndocked: side === null });
     },
@@ -457,23 +489,41 @@ function setupTray() {
 function registerCustomProtocol() {
   protocol.handle('tapmate-custom', async (request) => {
     try {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+            'cross-origin-resource-policy': 'cross-origin'
+          }
+        });
+      }
       const parsed = new URL(request.url);
       const charId = decodeURIComponent(parsed.hostname || '');
       const relFile = decodeURIComponent(parsed.pathname || '').replace(/^\/+/, '');
       const filePath = characterStore.resolveCustomAssetPath(charId, relFile);
       if (!filePath || !fs.existsSync(filePath)) {
-        return new Response('Not Found', { status: 404 });
+        return new Response('Not Found', {
+          status: 404,
+          headers: { 'access-control-allow-origin': '*' }
+        });
       }
       const data = await fs.promises.readFile(filePath);
       return new Response(data, {
         status: 200,
         headers: {
           'content-type': 'image/png',
-          'cache-control': 'no-cache'
+          'cache-control': 'no-cache',
+          'access-control-allow-origin': '*',
+          'cross-origin-resource-policy': 'cross-origin'
         }
       });
     } catch {
-      return new Response('Bad Request', { status: 400 });
+      return new Response('Bad Request', {
+        status: 400,
+        headers: { 'access-control-allow-origin': '*' }
+      });
     }
   });
 }
@@ -516,6 +566,39 @@ function registerIpc() {
       applyDockSide('right');
     } else {
       applyDockSide(null);
+    }
+  });
+
+  ipcMain.on('window:roam-step', (_event, payload = {}) => {
+    if (!mainWindow || mainWindow.isDestroyed() || !settings.features?.freeRoamBottom) return;
+    if (settings.dockSide) return;
+    const dx = Number(payload.dx) || 0;
+    if (Math.abs(dx) < 0.01) return;
+    const bounds = mainWindow.getBounds();
+    const display = screen.getDisplayNearestPoint({
+      x: Math.round(bounds.x + bounds.width / 2),
+      y: Math.round(bounds.y + bounds.height / 2)
+    }) || screen.getPrimaryDisplay();
+    const area = display.workArea;
+    const targetY = area.y + area.height - bounds.height + 8;
+    const minX = area.x + 8;
+    const maxX = Math.max(minX, area.x + area.width - bounds.width - 8);
+    let nextX = Math.round(bounds.x + dx);
+    let hitEdge = null;
+    if (nextX <= minX) {
+      nextX = minX;
+      hitEdge = 'left';
+    } else if (nextX >= maxX) {
+      nextX = maxX;
+      hitEdge = 'right';
+    }
+    if (nextX !== bounds.x || Math.abs(bounds.y - targetY) > 2) {
+      mainWindow.setBounds({ x: nextX, y: Math.round(targetY), width: bounds.width, height: bounds.height });
+      settings.x = nextX;
+      settings.y = Math.round(targetY);
+    }
+    if (hitEdge && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('pet:command', { type: 'roam-edge', side: hitEdge });
     }
   });
 
@@ -698,6 +781,167 @@ function registerIpc() {
     });
   });
 
+  ipcMain.handle('ai:get-sprite-prompts', () => ({
+    genCore: SPRITE_SHEET_PROMPTS.core,
+    genExtra: SPRITE_SHEET_PROMPTS.extra,
+    reviewCore: SPRITE_SHEET_REVIEW_PROMPTS.core,
+    reviewExtra: SPRITE_SHEET_REVIEW_PROMPTS.extra,
+    anchoredIdle: ANCHORED_FRAME_PROMPTS.frameIdle,
+    anchoredAction: 'Lock 100% of head, hair, face, outfit, desk, mouse & keyboard to Reference Image 1 (frameIdle) and ONLY move the target hand.',
+    anchoredReviewIdle: ANCHORED_FRAME_REVIEW_PROMPTS.idle,
+    anchoredReviewAction: ANCHORED_FRAME_REVIEW_PROMPTS.action
+  }));
+
+  ipcMain.handle('ai:generate-anchored-frames', async (event, payload = {}) => {
+    const imageAiConfig = payload.imageAiConfig || resolveActiveAiConfig(settings, 'image');
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return generateAnchoredFrameSetWithReview({
+      setType: payload.setType === 'extra' ? 'extra' : 'core',
+      referenceImageDataUrl: payload.referenceImageDataUrl,
+      baseIdleDataUrl: payload.baseIdleDataUrl || null,
+      characterSummary: payload.characterSummary || '',
+      customIdlePrompt: payload.customIdlePrompt || '',
+      customActionPrompt: payload.customActionPrompt || '',
+      customReviewPrompt: payload.customReviewPrompt || '',
+      imageAiConfig,
+      chatAiConfig,
+      maxRetries: typeof payload.maxRetries === 'number' ? payload.maxRetries : 2,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:anchored-frames-progress', info);
+        }
+      }
+    });
+  });
+
+  ipcMain.handle('ai:analyze-character-style', async (_event, payload = {}) => {
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return analyzeCharacterStyleWithVision({
+      imageDataUrl: payload.imageDataUrl,
+      chatAiConfig
+    });
+  });
+
+  ipcMain.handle('ai:get-video-prompts', () => ({ ...DEFAULT_VIDEO_PROMPTS }));
+
+  ipcMain.handle('ai:validate-green-base', async (_event, payload = {}) => {
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return validateGreenScreenBaseWithVision({
+      imageDataUrl: payload.imageDataUrl,
+      customReviewPrompt: payload.customReviewPrompt || '',
+      chatAiConfig
+    });
+  });
+
+  ipcMain.handle('ai:generate-green-base', async (event, payload = {}) => {
+    const imageAiConfig = payload.imageAiConfig || resolveActiveAiConfig(settings, 'image');
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    const hasReviewer = Boolean(chatAiConfig && String(chatAiConfig.apiKey || '').trim());
+    const maxRetries = typeof payload.maxRetries === 'number' ? payload.maxRetries : 1;
+    const totalRounds = hasReviewer ? Math.max(1, 1 + Math.min(2, maxRetries)) : 1;
+
+    const sendProgress = (info) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('ai:video-clip-progress', info);
+      }
+    };
+
+    let feedbackNote = '';
+    let best = null;
+    for (let round = 1; round <= totalRounds; round++) {
+      sendProgress({
+        phase: 'generating-base',
+        round,
+        totalRounds,
+        message: round === 1
+          ? '🎨 正在用生图 AI 绘制纯绿幕带桌首帧基准图...'
+          : `♻️ 首帧质检未通过，正在带反馈重绘（第 ${round}/${totalRounds} 轮）...`
+      });
+
+      const gen = await generateAnchoredFrameRaw({
+        frameKey: 'frameIdle',
+        referenceImageDataUrl: payload.referenceImageDataUrl,
+        characterSummary: payload.characterSummary || '',
+        customPrompt: (payload.customBasePrompt || '').trim() || DEFAULT_VIDEO_PROMPTS.baseImage,
+        customNote: feedbackNote ? `CRITICAL FIX: ${feedbackNote}` : '',
+        aiConfig: imageAiConfig
+      });
+
+      if (!hasReviewer) {
+        return {
+          dataUrl: gen.dataUrl,
+          validation: { usable: true, score: null, issues: [], suggestions: [], reviewSkipped: true }
+        };
+      }
+
+      sendProgress({
+        phase: 'reviewing-base',
+        round,
+        totalRounds,
+        message: '🧠 会话 AI 正在核检绿幕首帧（检查 #00FF00、桌与左鼠右键盘贴合度）...'
+      });
+
+      let validation;
+      try {
+        validation = await validateGreenScreenBaseWithVision({
+          imageDataUrl: gen.dataUrl,
+          customReviewPrompt: (payload.customReviewPrompt || '').trim() || DEFAULT_VIDEO_PROMPTS.baseReview,
+          chatAiConfig
+        });
+      } catch (err) {
+        validation = { usable: true, score: 80, issues: [], suggestions: [`语义校验跳过: ${err.message || err}`] };
+      }
+
+      const cand = { dataUrl: gen.dataUrl, validation };
+      if (!best || (validation.score || 0) > (best.validation?.score || 0)) {
+        best = cand;
+      }
+      if (validation.usable) {
+        return best;
+      }
+      feedbackNote = [...(validation.issues || []), ...(validation.suggestions || [])].join('; ')
+        || 'Ensure pure solid #00FF00 background, curved desk, left mouse, right keyboard, and hands resting directly ON peripherals.';
+    }
+
+    return best;
+  });
+
+  ipcMain.handle('ai:generate-video-clip', async (event, payload = {}) => {
+    const videoAiConfig = payload.videoAiConfig || resolveActiveAiConfig(settings, 'video');
+    return generateActionVideoClip({
+      clipKey: payload.clipKey || 'idle',
+      firstFrameDataUrl: payload.firstFrameDataUrl,
+      customPrompt: payload.customPrompt || '',
+      videoAiConfig,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:video-clip-progress', info);
+        }
+      }
+    });
+  });
+
+  ipcMain.handle('ai:generate-sprite-sheet', async (event, payload = {}) => {
+    const imageAiConfig = payload.imageAiConfig || resolveActiveAiConfig(settings, 'image');
+    const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
+    return generateSpriteSheetWithReview({
+      sheetType: payload.sheetType === 'extra' ? 'extra' : 'core',
+      referenceImageDataUrl: payload.referenceImageDataUrl,
+      characterSummary: payload.characterSummary || '',
+      customPrompt: payload.customPrompt || '',
+      customReviewPrompt: payload.customReviewPrompt || '',
+      customNote: payload.customNote || '',
+      imageAiConfig,
+      chatAiConfig,
+      maxRetries: typeof payload.maxRetries === 'number' ? payload.maxRetries : 2,
+      onProgress: (info) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:sheet-progress', info);
+        }
+      }
+    });
+  });
+
   ipcMain.handle('ai:generate-slot-reviewed', async (event, payload = {}) => {
     const imageAiConfig = payload.imageAiConfig || resolveActiveAiConfig(settings, 'image');
     const chatAiConfig = payload.chatAiConfig || resolveActiveAiConfig(settings, 'chat');
@@ -800,7 +1044,11 @@ function registerIpc() {
   });
 
   ipcMain.on('settings:preview-action', (_event, action) => {
-    if (action === 'pat') sendPetCommand({ type: 'pat' });
+    if (typeof action === 'string' && action.startsWith('free:')) {
+      sendPetCommand({ type: 'free-action', action: action.slice(5) });
+    } else if (typeof action === 'string' && action.startsWith('costume:')) {
+      sendPetCommand({ type: 'costume', costumeId: action.slice(8) });
+    } else if (action === 'pat') sendPetCommand({ type: 'pat' });
     else if (action === 'poke') sendPetCommand({ type: 'poke' });
     else if (action === 'feed') sendPetCommand({ type: 'feed' });
     else if (action === 'remind') sendPetCommand({ type: 'remind' });

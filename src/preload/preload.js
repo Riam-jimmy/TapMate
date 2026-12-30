@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   getCustomCharacters: () => ipcRenderer.invoke('pet:get-custom-characters'),
   setIgnoreMouse: (ignore) => ipcRenderer.send('window:set-ignore-mouse', ignore),
   moveWindow: (x, y) => ipcRenderer.send('window:drag-move', { x, y }),
+  roamStep: (dx) => ipcRenderer.send('window:roam-step', { dx }),
   endDrag: () => ipcRenderer.send('window:drag-end'),
   showContextMenu: () => ipcRenderer.send('window:show-context-menu'),
   requestSwitchCharacter: () => ipcRenderer.send('pet:request-switch-character'),

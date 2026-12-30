@@ -137,3 +137,42 @@ test('CharacterStore 支持 rig2d 骨骼宠物保存、rigData 持久化与二�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('CharacterStore 支持 renderMode=frames 帧动画角色与 frameData 持久化', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapmate-frame-store-'));
+  try {
+    const store = new CharacterStore(tmpDir);
+    const saved = store.saveCustomCharacter({
+      id: 'bongo_kitty_frames',
+      name: '小猫帧动画',
+      renderMode: 'frames',
+      frameData: {
+        mode: 'sheet',
+        fps: 10,
+        bodyOffsetY: -6,
+        bodyScale: 1.05,
+        showDesk: true
+      },
+      images: {
+        frameIdle: TINY_PNG_DATA_URL,
+        frameTapLeft: TINY_PNG_DATA_URL,
+        frameTapRight: TINY_PNG_DATA_URL,
+        frameTapBoth: TINY_PNG_DATA_URL,
+        seq0: TINY_PNG_DATA_URL
+      }
+    });
+
+    assert.equal(saved.renderMode, 'frames');
+    assert.equal(saved.frameData.mode, 'sheet');
+    assert.equal(saved.frameData.bodyOffsetY, -6);
+    assert.ok(saved.assets.frameIdle.startsWith('tapmate-custom://bongo_kitty_frames/frameIdle.png'));
+    assert.ok(saved.assets.neutral.startsWith('tapmate-custom://bongo_kitty_frames/neutral.png'));
+
+    const reloaded = new CharacterStore(tmpDir).listCustomCharacters();
+    assert.equal(reloaded.length, 1);
+    assert.equal(reloaded[0].renderMode, 'frames');
+    assert.equal(reloaded[0].frameData.fps, 10);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

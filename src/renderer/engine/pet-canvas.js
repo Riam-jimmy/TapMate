@@ -1,11 +1,20 @@
-import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, hasFullArmSprites, isRig2DCharacter, registerCustomCharacters } from '../config/characters.js';
-import { KEY_ZONE_TARGETS } from '../config/keymap.js';
+import { CHARACTERS, getAllCharacters, getCharacter, getCharacterList, hasFullArmSprites, isFramePetCharacter, isRig2DCharacter, isSmoothPetCharacter, isUnifiedCharacter, registerCustomCharacters } from '../config/characters.js';
+import { KEY_ZONE_TARGETS, formatFloatingKeyText } from '../config/keymap.js';
 import { Spring, clamp, easeOutCubic, lerp } from './spring.js';
 import { ParticleSystem } from './particles.js';
 import { PetStateMachine, IDLE_ACTION_DURATIONS } from './state-machine.js';
 import { HandoverDirector } from './handover.js';
 import { mapMouseToPad, renderDeskAndPeripherals } from './desk-renderer.js';
 import { renderArms } from './arm-renderer.js';
+import {
+  computeUnifiedMouseOffset,
+  renderUnifiedMouseArm,
+  renderUnifiedTypingArm,
+  renderUnifiedTypingGlow,
+  resolveTypingHandSide,
+  selectUnifiedLayeredKeys
+} from './unified-selector.js';
+import { drawCostumeAccessory, COSTUME_LABELS } from './costume-renderer.js';
 
 export const LOGICAL_WIDTH = 420;
 export const LOGICAL_HEIGHT = 380;
@@ -16,6 +25,7 @@ export class PetCanvasEngine {
     this.ctx = canvas.getContext('2d', { willReadFrequently: true });
     this.characterId = initialCharacterId in CHARACTERS ? initialCharacterId : 'whale';
     this.images = {};
+    this.costumeSprites = {};
     this.loaded = false;
     this._loadedSrcMap = {}; // { [charId]: { [assetKey]: srcUrl } }
 
@@ -35,6 +45,17 @@ export class PetCanvasEngine {
     this.mouseX = new Spring(initMouse.x, { stiffness: 320, damping: 26 });
     this.mouseY = new Spring(initMouse.y, { stiffness: 320, damping: 26 });
     this.mouseTilt = new Spring(0, { stiffness: 260, damping: 22 });
+
+    const initUnifiedArm = computeUnifiedMouseOffset(0.5, 0.5, initChar.unifiedConfig?.mouseArmRig);
+    this.unifiedArmDx = new Spring(initUnifiedArm.dx, { stiffness: 290, damping: 24 });
+    this.unifiedArmDy = new Spring(initUnifiedArm.dy, { stiffness: 290, damping: 24 });
+
+    // 阶段 A：左右独立敲键盘弹性前臂（每敲一键瞬时冲量砸下再弹性抬回，彻底告别卡手！）
+    const restTypeDy = initChar.unifiedConfig?.typingArmRig?.restDy ?? -12;
+    this.leftTypeDy = new Spring(restTypeDy, { stiffness: 760, damping: 28 });
+    this.rightTypeDy = new Spring(restTypeDy, { stiffness: 760, damping: 28 });
+    this.freeParticleTimer = 0;
+    this.lastUpdateNowMs = 0;
 
     this.typeBounce = new Spring(0, { stiffness: 460, damping: 22 });
     this.idleTilt = new Spring(0, { stiffness: 140, damping: 16 });
@@ -63,6 +84,9 @@ export class PetCanvasEngine {
     }
     const loadImg = (src) => new Promise((resolve) => {
       const img = new Image();
+      if (/^(?:tapmate-custom|https?):/i.test(src)) {
+        img.crossOrigin = 'anonymous';
+      }
       img.onload = () => resolve(img);
       img.onerror = () => resolve(null);
       img.src = src;
@@ -98,10 +122,43 @@ export class PetCanvasEngine {
           continue;
         }
         tasks.push(
-          loadImg(srcPath).then((img) => {
+          loadImg(srcPath).then(async (img) => {
             if (img) {
+              // 预先异步解码至位图缓存，彻底杜绝从休息切回工作首帧纹理解压卡顿
+              if (typeof img.decode === 'function') {
+                try {
+                  await img.decode();
+                } catch {
+                  // 忽略偶发 decode 拒绝，img 本身仍可正常绘制
+                }
+              }
               this.images[charId][key] = img;
               this._loadedSrcMap[charId][key] = srcPath;
+            }
+          })
+        );
+      }
+    }
+
+    // 预加载全套 5 款 × 3 角色 = 15 张高精原画变装贴图（Seedream 5.5 派生）
+    const costumeTypes = ['nightcap', 'beret', 'crown', 'headphones', 'sunglasses'];
+    const costumeThemes = ['whale', 'starlight', 'gemini'];
+    for (const cType of costumeTypes) {
+      for (const cTheme of costumeThemes) {
+        const cKey = `${cType}_${cTheme}`;
+        if (this.costumeSprites[cKey]) continue;
+        const cPath = `../../assets/costumes/${cKey}.png`;
+        tasks.push(
+          loadImg(cPath).then(async (img) => {
+            if (img) {
+              if (typeof img.decode === 'function') {
+                try {
+                  await img.decode();
+                } catch {
+                  // 忽略偶发 decode 拒绝
+                }
+              }
+              this.costumeSprites[cKey] = img;
             }
           })
         );
@@ -124,10 +181,24 @@ export class PetCanvasEngine {
 
   handleInput(evt, nowMs) {
     switch (evt.t) {
-      case 'kd':
+      case 'kd': {
         this.stateMachine.onKeyDown(evt.k, nowMs);
         this.typeBounce.velocity -= 55;
+        const tRig = getCharacter(this.characterId).unifiedConfig?.typingArmRig;
+        const strikeDy = tRig?.strikeDy ?? 2.5;
+        // 每键必动：连敲同一个键也瞬间注入抬升-下砸冲量，视觉节奏极度清脆！
+        if (this.stateMachine.lastTypedSide === 'left') {
+          this.leftTypeDy.value = Math.min(this.leftTypeDy.value, -11);
+          this.leftTypeDy.velocity = 420;
+          this.leftTypeDy.setTarget(strikeDy);
+        } else {
+          this.rightTypeDy.value = Math.min(this.rightTypeDy.value, -11);
+          this.rightTypeDy.velocity = 420;
+          this.rightTypeDy.setTarget(strikeDy);
+        }
+        this._emitFloatingKeyBadge(evt.k);
         break;
+      }
       case 'ku':
         this.stateMachine.onKeyUp(evt.k, nowMs);
         break;
@@ -137,14 +208,28 @@ export class PetCanvasEngine {
       case 'md': {
         this.stateMachine.onMouseDown(evt.b, nowMs);
         const char = getCharacter(this.characterId);
-        const pad = mapMouseToPad(this.stateMachine.mouseX, this.stateMachine.mouseY);
+        let ringX;
+        let ringY;
+        if (isUnifiedCharacter(char) && char.unifiedConfig) {
+          const uCfg = char.unifiedConfig;
+          const drawScale = (uCfg.drawSize ?? 336) / 512;
+          const pt = evt.b === 'r'
+            ? (uCfg.mouseClickRight || { x: 109, y: 320 })
+            : (uCfg.mouseClickLeft || { x: 123, y: 321 });
+          ringX = pt.x + this.unifiedArmDx.value * drawScale;
+          ringY = pt.y + this.unifiedArmDy.value * drawScale;
+        } else {
+          const pad = mapMouseToPad(this.stateMachine.mouseX, this.stateMachine.mouseY);
+          ringX = pad.x;
+          ringY = pad.y - 6;
+        }
         this.particles.emit({
           type: 'ring',
-          x: pad.x,
-          y: pad.y - 6,
-          size: 4,
+          x: ringX,
+          y: ringY,
+          size: isUnifiedCharacter(char) ? 5 : 4,
           color: evt.b === 'r' ? (char.theme.rightClickColor || '#F472B6') : char.theme.mouseAccent,
-          life: 0.28
+          life: 0.30
         });
         break;
       }
@@ -238,7 +323,9 @@ export class PetCanvasEngine {
       );
       const msgs = char.id === 'whale'
         ? ['好舒服呀~ ♡', '咕噜咕噜 ♪', '再摸摸头嘛~']
-        : ['软乎乎的…好开心 ♪', '星光也要贴贴 ✨', '谢谢主人~ ♡'];
+        : (char.id === 'gemini'
+          ? ['喵呼~ 星芒充电完毕 ✦', '异色瞳猫娘好开心 ♪', '再摸摸猫耳嘛~ ♡']
+          : ['软乎乎的…好开心 ♪', '星光也要贴贴 ✨', '谢谢主人~ ♡']);
       this.bubbleMessage = msgs[(combo - 1) % msgs.length];
       this.bubbleTimer = 1.4;
     }
@@ -266,7 +353,9 @@ export class PetCanvasEngine {
       this.pokeBounce.velocity += 210;
       const char = getCharacter(this.characterId);
       this.particles.burstTheme(210, 185, char.theme.particleType, char.theme.particleColors, 5);
-      this.bubbleMessage = char.id === 'whale' ? '呀！不要乱戳脸蛋啦~' : '呜…脸颊会鼓起来的！';
+      this.bubbleMessage = char.id === 'whale'
+        ? '呀！不要乱戳脸蛋啦~'
+        : (char.id === 'gemini' ? '喵呜！不许戳本猫娘啦 ✦' : '呜…脸颊会鼓起来的！');
       this.bubbleTimer = 1.35;
     }
   }
@@ -274,7 +363,9 @@ export class PetCanvasEngine {
   triggerFeed(nowMs = performance.now()) {
     if (this.stateMachine.triggerFeed(nowMs)) {
       const char = getCharacter(this.characterId);
-      this.bubbleMessage = char.id === 'whale' ? '啊呜~ 小鱼干最棒了！' : '星星糖甜滋滋的 ✨';
+      this.bubbleMessage = char.id === 'whale'
+        ? '啊呜~ 小鱼干最棒了！'
+        : (char.id === 'gemini' ? '喵~ 多模态星芒糖超美味 ✦' : '星星糖甜滋滋的 ✨');
       this.bubbleTimer = 1.6;
     }
   }
@@ -297,9 +388,92 @@ export class PetCanvasEngine {
     }
   }
 
+  triggerFreeAction(actionName, nowMs = performance.now()) {
+    if (this.stateMachine.triggerFreeAction(actionName, nowMs)) {
+      const char = getCharacter(this.characterId);
+      const msgs = {
+        LOOK_AROUND: '左右看看，主人在忙啥呀？',
+        STRETCH: '伸个大大懒腰~ 呼！',
+        STROLL: '哒哒哒~ 散个小步♪',
+        PLAY_BUBBLE: '咕噜咕噜吹泡泡~ ♫',
+        SIP_TEA: '吸溜~ 珍珠奶茶真好喝！',
+        DRESS_UP: '变装魔法时间 ✨'
+      };
+      this.bubbleMessage = msgs[actionName] || `${char.name}自由活动啦~`;
+      this.bubbleTimer = 1.8;
+      if (actionName === 'DRESS_UP') {
+        const themeColors = Array.isArray(char.theme?.particleColors) && char.theme.particleColors.length
+          ? [...char.theme.particleColors, '#FFFFFF']
+          : ['#FDE68A', '#F472B6', '#7DD3FC', '#FFFFFF'];
+        this.patBounce.velocity -= 52;
+        this.particles.burstTheme(210, 148, 'star', themeColors, 12);
+      }
+    }
+  }
+
+  setCostume(costumeId) {
+    this.stateMachine.setFeatures({ costumeMode: costumeId });
+    const char = getCharacter(this.characterId);
+    const themeColors = Array.isArray(char.theme?.particleColors) && char.theme.particleColors.length
+      ? [...char.theme.particleColors, '#FFFFFF']
+      : ['#FDE68A', '#7DD3FC', '#FFFFFF'];
+    if (costumeId !== 'auto') {
+      const next = this.stateMachine.applyCostume(costumeId);
+      const label = COSTUME_LABELS[next] || '原版女仆';
+      this.bubbleMessage = next === 'none' ? '换回原版女仆装啦~' : `戴上「${label}」✨`;
+      this.bubbleTimer = 1.6;
+      // 换装轻快 Q 弹反馈 + 角色专属主题星芒爆发
+      this.patBounce.velocity -= 48;
+      this.particles.burstTheme(210, 132, 'star', themeColors, 12);
+    } else {
+      this.bubbleMessage = '已开启自动随机变装 ✨';
+      this.bubbleTimer = 1.4;
+      this.particles.burstTheme(210, 132, 'star', themeColors, 8);
+    }
+  }
+
+  _emitFloatingKeyBadge(vkCode) {
+    const mode = this.stateMachine.mode;
+    if (mode === 'DRAGGED' || mode === 'WALL_HANG' || mode === 'WALL_PEEK') return;
+    const badgeMode = this.stateMachine.features?.floatingKeyBadge || 'key';
+    const label = formatFloatingKeyText(vkCode, badgeMode, this.stateMachine.keyStrikeCount);
+    if (!label) return;
+
+    const char = getCharacter(this.characterId);
+    const side = resolveTypingHandSide(this.stateMachine.activeKeyZone, this.stateMachine.keyStrikeCount);
+    let baseX;
+    let baseY;
+    if (isUnifiedCharacter(char) && char.unifiedConfig) {
+      const cfg = char.unifiedConfig;
+      baseX = side === 'left' ? (cfg.keyBadgeLeftX ?? 168) : (cfg.keyBadgeRightX ?? 248);
+      baseY = cfg.keyBadgeY ?? 274;
+    } else {
+      const zoneTarget = KEY_ZONE_TARGETS[this.stateMachine.activeKeyZone] || KEY_ZONE_TARGETS.mid;
+      baseX = zoneTarget.x;
+      baseY = zoneTarget.y - 26;
+    }
+
+    const jitterX = (Math.random() - 0.5) * 26;
+    this.particles.emit({
+      type: 'keybadge',
+      x: clamp(baseX + jitterX, 34, LOGICAL_WIDTH - 34),
+      y: baseY,
+      vx: (Math.random() - 0.5) * 14,
+      vy: -56 - Math.random() * 14,
+      size: 11.5,
+      color: 'rgba(255, 255, 255, 0.96)',
+      borderColor: char.theme?.mouseAccent || char.theme?.bowColor || '#38BDF8',
+      textColor: char.theme?.outline || '#1E293B',
+      life: 0.72,
+      gravity: 16,
+      text: label
+    });
+  }
+
   update(dtSec, nowMs) {
     const dt = Math.min(dtSec, 0.05);
     this.time += dt;
+    this.lastUpdateNowMs = nowMs;
     this.stateMachine.update(dt, nowMs);
 
     const char = getCharacter(this.characterId);
@@ -331,6 +505,20 @@ export class PetCanvasEngine {
       const vChar = getCharacter(this.visitorId);
       this.bubbleMessage = `${vChar.name}路过偷偷看一眼~`;
       this.bubbleTimer = 1.8;
+    }
+    if (events.justEnteredFreeIdle) {
+      this.particles.burstTheme(210, 290, 'bubble', char.theme.particleColors, 6);
+    }
+    if (events.justReturnedToWork) {
+      this.particles.burstTheme(210, 295, 'star', ['#7DD3FC', '#FDE68A', '#FFFFFF'], 4);
+    }
+    if (events.justChangedCostume) {
+      const cLabel = COSTUME_LABELS[this.stateMachine.activeCostume];
+      if (this.stateMachine.activeCostume && this.stateMachine.activeCostume !== 'none' && cLabel) {
+        this.particles.burstTheme(210, 132, 'star', ['#FDE68A', '#F472B6', '#7DD3FC', '#FFFFFF'], 12);
+        this.bubbleMessage = `魔法变装：${cLabel} ✨`;
+        this.bubbleTimer = 1.8;
+      }
     }
 
     // 1. 惊醒瞬间生成 "!" 粒子与回弹
@@ -434,7 +622,7 @@ export class PetCanvasEngine {
     this.leftY.step(dt);
     this.leftExtSpring.step(dt);
 
-    // 2. 右手鼠标位置平滑解算
+    // 2. 右手鼠标位置平滑解算（含无大桌 unified 角色 60fps 固定肘轴跟鼠弹簧）
     const padTarget = mapMouseToPad(this.stateMachine.mouseX, this.stateMachine.mouseY);
     this.mouseX.setTarget(padTarget.x);
     this.mouseY.setTarget(padTarget.y);
@@ -442,6 +630,73 @@ export class PetCanvasEngine {
     this.mouseX.step(dt);
     this.mouseY.step(dt);
     this.mouseTilt.step(dt);
+
+    const uTarget = computeUnifiedMouseOffset(
+      this.stateMachine.mouseX,
+      this.stateMachine.mouseY,
+      char.unifiedConfig?.mouseArmRig
+    );
+    this.unifiedArmDx.setTarget(uTarget.dx);
+    this.unifiedArmDy.setTarget(uTarget.dy);
+    this.unifiedArmDx.step(dt);
+    this.unifiedArmDy.step(dt);
+
+    // 2.5 独立双敲键盘臂 60fps 弹性回弹（砸下后快速回到悬停预备位，零卡手！）
+    const tRig = char.unifiedConfig?.typingArmRig;
+    const restTypeDy = tRig?.restDy ?? -12;
+    const strikeTypeDy = tRig?.strikeDy ?? 2.5;
+    this.leftTypeDy.setTarget(this.stateMachine.leftStrikePulse > 0.42 ? strikeTypeDy : restTypeDy);
+    this.rightTypeDy.setTarget(this.stateMachine.rightStrikePulse > 0.42 ? strikeTypeDy : restTypeDy);
+    this.leftTypeDy.step(dt);
+    this.rightTypeDy.step(dt);
+
+    // 自由全身态氛围粒子（吹彩虹泡泡 / 音符 / 奶茶爱心）
+    if (this.stateMachine.lifePhase === 'FREE_IDLE' && !this.stateMachine.dockSide && this.stateMachine.mode !== 'DRAGGED') {
+      this.freeParticleTimer += dt;
+      const act = this.stateMachine.freeAction;
+      if (act === 'PLAY_BUBBLE' && this.freeParticleTimer >= 0.34) {
+        this.freeParticleTimer = 0;
+        const sx = 210 + this.stateMachine.strollOffsetX;
+        if (Math.random() > 0.4) {
+          this.particles.emit({
+            type: 'bubble',
+            x: sx + (Math.random() - 0.5) * 44,
+            y: 175 + (Math.random() - 0.5) * 20,
+            vx: (Math.random() - 0.5) * 24,
+            vy: -34 - Math.random() * 18,
+            size: 6 + Math.random() * 5,
+            color: char.theme.particleColors[Math.floor(Math.random() * char.theme.particleColors.length)],
+            life: 1.05
+          });
+        } else {
+          this.particles.emit({
+            type: 'note',
+            x: sx + (Math.random() > 0.5 ? 46 : -46),
+            y: 128,
+            vx: (Math.random() - 0.5) * 20,
+            vy: -36,
+            size: 10,
+            color: char.theme.bowColor,
+            text: Math.random() > 0.5 ? '♪' : '♫',
+            life: 0.9
+          });
+        }
+      } else if (act === 'SIP_TEA' && this.freeParticleTimer >= 0.55) {
+        this.freeParticleTimer = 0;
+        this.particles.emit({
+          type: 'heart',
+          x: 210 + this.stateMachine.strollOffsetX + (Math.random() - 0.5) * 32,
+          y: 112,
+          vx: (Math.random() - 0.5) * 16,
+          vy: -28,
+          size: 7,
+          color: Math.random() > 0.5 ? '#F472B6' : '#7DD3FC',
+          life: 0.85
+        });
+      }
+    } else {
+      this.freeParticleTimer = 0;
+    }
 
     // 3. 身体弹性与歪头
     this.typeBounce.step(dt);
@@ -466,27 +721,33 @@ export class PetCanvasEngine {
         this.handoverTrailTimer = 0;
         if (frame.outgoing) {
           const cOut = getCharacter(frame.outgoing.id);
+          const outColors = Array.isArray(cOut.theme?.particleColors) && cOut.theme.particleColors.length
+            ? cOut.theme.particleColors
+            : ['#7DD3FC', '#38BDF8'];
           this.particles.emit({
-            type: cOut.theme.particleType,
+            type: cOut.theme?.particleType || 'bubble',
             x: 210 + frame.outgoing.offsetX,
             y: 190 + frame.outgoing.offsetY,
             vx: 25 + (Math.random() - 0.5) * 30,
             vy: -20 + Math.random() * 20,
             size: 6 + Math.random() * 4,
-            color: cOut.theme.particleColors[0],
+            color: outColors[0] || '#7DD3FC',
             life: 0.55
           });
         }
         if (frame.incoming) {
           const cIn = getCharacter(frame.incoming.id);
+          const inColors = Array.isArray(cIn.theme?.particleColors) && cIn.theme.particleColors.length
+            ? cIn.theme.particleColors
+            : ['#7DD3FC', '#38BDF8'];
           this.particles.emit({
-            type: cIn.theme.particleType,
+            type: cIn.theme?.particleType || 'bubble',
             x: 210 + frame.incoming.offsetX,
             y: 190 + frame.incoming.offsetY,
             vx: -25 + (Math.random() - 0.5) * 30,
             vy: -20 + Math.random() * 20,
             size: 6 + Math.random() * 4,
-            color: cIn.theme.particleColors[1],
+            color: inColors[1] || inColors[0] || '#38BDF8',
             life: 0.55
           });
         }
@@ -498,7 +759,10 @@ export class PetCanvasEngine {
 
       if (hoRes.justLanded) {
         const cIn = getCharacter(this.handover.toId);
-        this.particles.burstTheme(210, 265, cIn.theme.particleType, cIn.theme.particleColors, 10);
+        const burstColors = Array.isArray(cIn.theme?.particleColors) && cIn.theme.particleColors.length
+          ? cIn.theme.particleColors
+          : ['#7DD3FC', '#38BDF8'];
+        this.particles.burstTheme(210, 265, cIn.theme?.particleType || 'bubble', burstColors, 10);
         this.bubbleMessage = cIn.greeting;
         this.bubbleTimer = 1.6;
       }
@@ -616,7 +880,12 @@ export class PetCanvasEngine {
     const nextChar = hoState ? getCharacter(this.handover.toId) : null;
     const mode = this.stateMachine.mode;
     const rig2DEngine = typeof window !== 'undefined' ? window.Rig2DEngine : null;
+    const frameAnimator = typeof window !== 'undefined' ? window.FrameAnimator : null;
+    const sleeveRenderer = typeof window !== 'undefined' ? window.SleeveArmRenderer : null;
     const isBaseRig2D = Boolean(!hoState && isRig2DCharacter(baseChar) && rig2DEngine);
+    const isBaseFrames = Boolean(!hoState && isFramePetCharacter(baseChar) && frameAnimator);
+    const isBaseSmooth = Boolean(!hoState && isSmoothPetCharacter(baseChar) && sleeveRenderer);
+    const isBaseUnified = Boolean(!hoState && isUnifiedCharacter(baseChar));
 
     // 拖拽拎起 & 边缘挂壁探头独占全画布演出（隐藏桌面与工作双臂）
     if (!hoState && mode === 'DRAGGED') {
@@ -685,6 +954,116 @@ export class PetCanvasEngine {
       if (hoState.incoming) {
         this._drawCharacterInstance(ctx, hoState.incoming, clipSeat);
       }
+    } else if (isBaseUnified) {
+      if (mode === 'STRETCH') {
+        const stretchScaleY = 1 + stretchProgress * 0.045;
+        const stretchScaleX = 1 - stretchProgress * 0.03;
+        const breathY = Math.sin(this.time * 2.8) * 2.2;
+        this._drawCharacterInstance(ctx, {
+          id: this.characterId,
+          offsetX: 0,
+          offsetY: breathY - stretchProgress * 6,
+          scaleX: stretchScaleX,
+          scaleY: stretchScaleY,
+          rotation: Math.sin(this.time * 3.2) * 0.032 * stretchProgress,
+          alpha: 1,
+          expression: this.stateMachine.getExpression(),
+          preferArmless: false,
+          nightCap: this._isNightCapActive(),
+          waving: false,
+          forceLegacyStretch: true
+        }, false);
+      } else {
+        this._drawUnifiedPet(ctx, baseChar, mode);
+      }
+
+      if (mode === 'PAT') {
+        this._drawPatOverlay(ctx, baseChar);
+      } else if (mode === 'POKE') {
+        this._drawPokeOverlay(ctx);
+      } else if (mode === 'DIZZY') {
+        this._drawDizzyOverlay(ctx, baseChar);
+      }
+    } else if (isBaseFrames) {
+      const hasBuiltInDesk = baseChar.frameData?.showDesk === false;
+      const breathSpeed = mode === 'IDLE_CALM' || mode === 'DOZE' ? 1.8 : (this.stateMachine.isHyper ? 5.2 : 2.8);
+      const breathAmp = mode === 'STRETCH' ? 2.4 : 1.8;
+      const breathY = hasBuiltInDesk ? 0 : Math.sin(this.time * breathSpeed) * breathAmp;
+      const patSquash = mode === 'PAT' ? (0.045 + clamp(this.patBounce.value * 0.012, -0.02, 0.06)) : 0;
+      const pokeSway = mode === 'POKE' ? Math.sin(this.time * 18) * (this.pokeBounce.value * 0.03) : 0;
+      const dizzySway = mode === 'DIZZY' ? Math.sin(this.time * 10) * 0.08 : 0;
+      bodyOffsetX = mode === 'POKE' ? pokeSway * 48 : 0;
+      bodyOffsetY = hasBuiltInDesk
+        ? (patSquash * 45)
+        : (this.typeBounce.value * 0.14 + breathY - stretchProgress * 5 + patSquash * 60);
+
+      const isTypingActive = Boolean(
+        this.stateMachine.pressedKeys.size > 0
+        || this.leftExtSpring.value > 0.18
+        || this.stateMachine.keyStrikePulse > 0.08
+      );
+
+      frameAnimator.renderFramePet(ctx, {
+        character: baseChar,
+        sprites: this.images[this.characterId],
+        mode,
+        expression: this.stateMachine.getExpression(),
+        isKeyDown: isTypingActive,
+        keyStrikeCount: this.stateMachine.keyStrikeCount,
+        isMouseClicking: Boolean(this.stateMachine.mouseButtons.l || this.stateMachine.mouseButtons.r || this.stateMachine.clickPulse > 0.1),
+        keyStrikePulse: this.stateMachine.keyStrikePulse,
+        clickPulse: this.stateMachine.clickPulse,
+        isHyper: this.stateMachine.isHyper,
+        time: this.time,
+        bodyOffsetX,
+        bodyOffsetY,
+        rotation: hasBuiltInDesk ? dizzySway : (this.idleTilt.value + this.lookTilt.value + dizzySway),
+        scaleX: hasBuiltInDesk ? (1 + patSquash * 0.7) : ((1 + patSquash * 0.85) - this.typeBounce.value * 0.001),
+        scaleY: hasBuiltInDesk ? (1 - patSquash * 0.8) : ((1 - patSquash + stretchProgress * 0.04) + this.typeBounce.value * 0.0012),
+        clipToDesk: baseChar.frameData?.showDesk !== false
+      });
+
+      if (mode === 'PAT') {
+        this._drawPatOverlay(ctx, baseChar);
+      } else if (mode === 'POKE') {
+        this._drawPokeOverlay(ctx);
+      } else if (mode === 'DIZZY') {
+        this._drawDizzyOverlay(ctx, baseChar);
+      }
+    } else if (isBaseSmooth) {
+      const breathSpeed = mode === 'IDLE_CALM' || mode === 'DOZE' ? 1.8 : (this.stateMachine.isHyper ? 5.2 : 2.8);
+      const breathAmp = mode === 'STRETCH' ? 2.6 : 2.0;
+      const breathY = Math.sin(this.time * breathSpeed) * breathAmp;
+      const dozeNod = mode === 'DOZE' ? Math.max(0, Math.sin(this.time * 1.2)) * 5 : 0;
+      const patSquash = mode === 'PAT' ? (0.045 + clamp(this.patBounce.value * 0.012, -0.02, 0.06)) : 0;
+      const pokeSway = mode === 'POKE' ? Math.sin(this.time * 18) * (this.pokeBounce.value * 0.03) : 0;
+      const dizzySway = mode === 'DIZZY' ? Math.sin(this.time * 10) * 0.08 : 0;
+      const stretchScaleY = 1 + stretchProgress * 0.045 - patSquash;
+      const stretchScaleX = 1 - stretchProgress * 0.03 + patSquash * 0.9 + (mode === 'POKE' ? 0.045 : 0);
+      bodyOffsetX = mode === 'POKE' ? pokeSway * 55 : 0;
+      bodyOffsetY = this.typeBounce.value * 0.14 + breathY + dozeNod - stretchProgress * 6 + patSquash * 105;
+
+      sleeveRenderer.renderSmoothBody(ctx, {
+        character: baseChar,
+        sprites: this.images[this.characterId],
+        expression: this.stateMachine.getExpression(),
+        mode,
+        time: this.time,
+        bodyOffsetX,
+        bodyOffsetY,
+        scaleX: stretchScaleX - this.typeBounce.value * 0.0012,
+        scaleY: stretchScaleY + this.typeBounce.value * 0.0014,
+        rotation: this.idleTilt.value + this.lookTilt.value + dizzySway,
+        clipToDesk: true
+      });
+
+      if (mode === 'PAT') {
+        this._drawPatOverlay(ctx, baseChar);
+      } else if (mode === 'POKE') {
+        this._drawPokeOverlay(ctx);
+      } else if (mode === 'DIZZY') {
+        this._drawDizzyOverlay(ctx, baseChar);
+      }
     } else if (isBaseRig2D) {
       bodyOffsetX = mode === 'POKE' ? (Math.sin(this.time * 20) * (this.pokeBounce.value * 0.03) * 55) : 0;
       bodyOffsetY = this.typeBounce.value * 0.14;
@@ -744,7 +1123,25 @@ export class PetCanvasEngine {
       }
     }
 
-    // 2. 前景斜透视桌面 + 键盘 + 鼠标垫 + （骨骼 / 兼容模式下独立鼠标）
+    // 2. 前景斜透视桌面 + 键盘 + 鼠标垫（无大桌 unified 角色与无桌 frames 角色跳过旧弧形桌）
+    let hideDesk = false;
+    let deskAlpha = 1;
+    if (!hoState) {
+      hideDesk = isBaseUnified || (isBaseFrames && baseChar.frameData?.showDesk === false);
+    } else {
+      const outUnified = isUnifiedCharacter(baseChar);
+      const inUnified = Boolean(nextChar && isUnifiedCharacter(nextChar));
+      if (outUnified && inUnified) {
+        hideDesk = true;
+      } else if (outUnified && !inUnified) {
+        deskAlpha = clamp(hoState.themeBlend, 0, 1);
+        hideDesk = deskAlpha <= 0.02;
+      } else if (!outUnified && inUnified) {
+        deskAlpha = clamp(1 - hoState.themeBlend, 0, 1);
+        hideDesk = deskAlpha <= 0.02;
+      }
+    }
+
     let hideMouse = false;
     if (!hoState) {
       hideMouse = hasFullArmSprites(baseChar, this.images[this.characterId]);
@@ -759,49 +1156,92 @@ export class PetCanvasEngine {
         || Boolean(nextChar && hasFullArmSprites(nextChar, this.images[nextChar.id]));
     }
 
-    renderDeskAndPeripherals(ctx, {
-      themeA: baseChar.theme,
-      themeB: nextChar ? nextChar.theme : null,
-      themeBlend: hoState ? hoState.themeBlend : 0,
-      activeKeyZone: this.stateMachine.activeKeyZone,
-      keyStrikePulse: this.stateMachine.keyStrikePulse,
-      isKeyDown: this.stateMachine.pressedKeys.size > 0,
-      mousePos,
-      mouseButtons: this.stateMachine.mouseButtons,
-      wheelImpulse: this.stateMachine.wheelImpulse,
-      hideMouse
-    });
+    if (!hideDesk) {
+      ctx.save();
+      if (deskAlpha < 0.999) ctx.globalAlpha = deskAlpha;
+      renderDeskAndPeripherals(ctx, {
+        themeA: baseChar.theme,
+        themeB: nextChar ? nextChar.theme : null,
+        themeBlend: hoState ? hoState.themeBlend : 0,
+        activeKeyZone: this.stateMachine.activeKeyZone,
+        keyStrikePulse: this.stateMachine.keyStrikePulse,
+        isKeyDown: this.stateMachine.pressedKeys.size > 0,
+        mousePos,
+        mouseButtons: this.stateMachine.mouseButtons,
+        wheelImpulse: this.stateMachine.wheelImpulse,
+        hideMouse
+      });
+      ctx.restore();
+    }
 
-    // 3. 方案 B+C / v2.1 前景手臂渲染（伸懒腰或投喂/举牌独占双手时不叠加）
+    // 3. 方案 B+C / v2.1 前景手臂渲染（无大桌 unified / 一体帧动画 / 伸懒腰时不叠加断臂层）
     if (hoState) {
       if (hoState.phase === 'farewell' && hoState.outgoing) {
-        renderArms(ctx, {
-          character: getCharacter(hoState.outgoing.id),
-          sprites: this.images[hoState.outgoing.id],
-          leftHandPos: { x: this.leftX.value, y: this.leftY.value },
-          leftExtendedAmount: 0,
-          keyStrikePulse: 0,
-          mousePos,
-          mouseButtons: this.stateMachine.mouseButtons,
-          hideWorkingArms: true,
-          wavePhase: hoState.t / 0.45,
-          time: this.time
-        });
+        const outChar = getCharacter(hoState.outgoing.id);
+        if (isSmoothPetCharacter(outChar) && sleeveRenderer) {
+          sleeveRenderer.renderSmoothArms(ctx, {
+            character: outChar,
+            hideWorkingArms: true,
+            wavePhase: hoState.t / 0.45
+          });
+        } else if (!isUnifiedCharacter(outChar) && !isFramePetCharacter(outChar) && !isRig2DCharacter(outChar)) {
+          renderArms(ctx, {
+            character: outChar,
+            sprites: this.images[hoState.outgoing.id],
+            leftHandPos: { x: this.leftX.value, y: this.leftY.value },
+            leftExtendedAmount: 0,
+            keyStrikePulse: 0,
+            mousePos,
+            mouseButtons: this.stateMachine.mouseButtons,
+            hideWorkingArms: true,
+            wavePhase: hoState.t / 0.45,
+            time: this.time
+          });
+        }
       } else if (hoState.phase === 'settle' && hoState.incoming) {
+        const inChar = getCharacter(hoState.incoming.id);
         const settleP = (hoState.t - 1.2) / 0.7;
-        renderArms(ctx, {
-          character: getCharacter(hoState.incoming.id),
-          sprites: this.images[hoState.incoming.id],
-          leftHandPos: { x: this.leftX.value, y: this.leftY.value },
-          leftExtendedAmount: 0,
-          keyStrikePulse: 0,
-          mousePos,
-          mouseButtons: this.stateMachine.mouseButtons,
-          hideWorkingArms: settleP < 0.55,
-          wavePhase: settleP < 0.55 ? settleP / 0.55 : null,
-          time: this.time
-        });
+        if (isSmoothPetCharacter(inChar) && sleeveRenderer) {
+          sleeveRenderer.renderSmoothArms(ctx, {
+            character: inChar,
+            leftHandPos: { x: this.leftX.value, y: this.leftY.value },
+            leftExtendedAmount: 0,
+            keyStrikePulse: 0,
+            mousePos,
+            mouseButtons: this.stateMachine.mouseButtons,
+            hideWorkingArms: settleP < 0.55,
+            wavePhase: settleP < 0.55 ? settleP / 0.55 : null
+          });
+        } else if (!isUnifiedCharacter(inChar) && !isFramePetCharacter(inChar) && !isRig2DCharacter(inChar)) {
+          renderArms(ctx, {
+            character: inChar,
+            sprites: this.images[hoState.incoming.id],
+            leftHandPos: { x: this.leftX.value, y: this.leftY.value },
+            leftExtendedAmount: 0,
+            keyStrikePulse: 0,
+            mousePos,
+            mouseButtons: this.stateMachine.mouseButtons,
+            hideWorkingArms: settleP < 0.55,
+            wavePhase: settleP < 0.55 ? settleP / 0.55 : null,
+            time: this.time
+          });
+        }
       }
+    } else if (isBaseUnified || isBaseFrames) {
+      // 无大桌同源连体整图与 2D 帧动画角色手臂已一体绘制，绝不叠加断臂层
+    } else if (isBaseSmooth) {
+      sleeveRenderer.renderSmoothArms(ctx, {
+        character: baseChar,
+        leftHandPos: { x: this.leftX.value, y: this.leftY.value },
+        leftExtendedAmount: this.leftExtSpring.value,
+        keyStrikePulse: this.stateMachine.keyStrikePulse,
+        mousePos,
+        mouseButtons: this.stateMachine.mouseButtons,
+        clickPulse: this.stateMachine.clickPulse,
+        bodyOffsetX,
+        bodyOffsetY,
+        hideWorkingArms: stretchProgress > 0.01 || mode === 'FEED' || mode === 'REMIND'
+      });
     } else if (isBaseRig2D) {
       rig2DEngine.renderRig2DArms(ctx, {
         character: baseChar,
@@ -864,7 +1304,11 @@ export class PetCanvasEngine {
 
   _drawLiftedState(ctx, char) {
     const sprites = this.images[char.id];
-    const liftedImg = sprites?.lifted || (isRig2DCharacter(char) ? (sprites?.rigSource || sprites?.rigTorso || sprites?.neutral) : sprites?.neutral);
+    const liftedImg = sprites?.lifted
+      || (isFramePetCharacter(char) ? (sprites?.frameLifted || sprites?.frameIdle || sprites?.idle_0 || sprites?.seq0 || sprites?.neutral) : null)
+      || (isRig2DCharacter(char) ? (sprites?.rigSource || sprites?.rigTorso || sprites?.neutral) : null)
+      || sprites?.neutral
+      || sprites?.neutralArmless;
     if (!liftedImg) return;
 
     const swing = this.dragSwing.value + Math.sin(this.time * 4.5) * 0.045;
@@ -949,9 +1393,11 @@ export class PetCanvasEngine {
       ctx.restore();
     } else {
       // 自定义角色未提供 wallPeek 时的兜底探头
-      const bodyImg = isRig2DCharacter(char)
-        ? (sprites.rigSource || sprites.rigTorso || sprites.neutral)
-        : sprites.neutral;
+      const bodyImg = isFramePetCharacter(char)
+        ? (sprites.frameIdle || sprites.idle_0 || sprites.seq0 || sprites.neutral)
+        : isRig2DCharacter(char)
+          ? (sprites.rigSource || sprites.rigTorso || sprites.neutral)
+          : (sprites.neutral || sprites.neutralArmless);
       if (bodyImg) {
         const wallX = isRight ? LOGICAL_WIDTH : 0;
         const dir = isRight ? -1 : 1;
@@ -1092,7 +1538,25 @@ export class PetCanvasEngine {
     ctx.restore();
   }
 
+  _getCostumeSprite(costumeId, charId) {
+    if (!costumeId || costumeId === 'none') return null;
+    return this.costumeSprites[`${costumeId}_${charId}`] || this.costumeSprites[`${costumeId}_whale`] || null;
+  }
+
+  _getNightCapSprite(charId) {
+    return this._getCostumeSprite('nightcap', charId);
+  }
+
   _drawNightCap(ctx, char) {
+    const sprite = this._getNightCapSprite(char.id);
+    if (sprite) {
+      ctx.save();
+      ctx.translate(8, -222 + Math.sin(this.time * 2.1) * 1.2);
+      ctx.rotate(-0.04 + Math.sin(this.time * 2.0) * 0.024);
+      ctx.drawImage(sprite, -56, -56, 112, 112);
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.translate(16, -226);
     ctx.rotate(0.28 + Math.sin(this.time * 2) * 0.03);
@@ -1121,10 +1585,361 @@ export class PetCanvasEngine {
     ctx.restore();
   }
 
+  _drawUnifiedPet(ctx, char, mode) {
+    const sprites = this.images[char.id];
+    if (!sprites) return;
+    const cfg = char.unifiedConfig || {};
+    const blend = clamp(this.stateMachine.freeBlend || 0, 0, 1);
+
+    // 自由整体人待机态（若角色具备 fullStand 全身素材且 blend 显著 > 0）
+    const hasFullBody = Boolean(sprites.fullStand);
+    if (hasFullBody && blend > 0.02) {
+      if (blend < 0.98) {
+        // 丝滑交叉淡入过渡（240ms 收起 / 180ms 弹出）：
+        // 1) 使用 smoothstep 曲线杜绝突兀急切；
+        // 2) 过渡期工作层跳过 96 次三角形 clip 网格变形，消除透明窗口 GPU 合成抖动；
+        // 3) 仅在主显层绘制 1 次变装配件，杜绝半透明双倍重影眼镜/皇冠！
+        const smooth = blend * blend * (3 - 2 * blend);
+        const strollLerp = (this.stateMachine.strollOffsetX || 0) * smooth;
+        const workScale = 0.94 + (1 - smooth) * 0.06;
+        const freeScale = 0.94 + smooth * 0.06;
+        const drawCostumeOnWork = smooth < 0.5;
+
+        ctx.save();
+        ctx.globalAlpha = 1 - smooth;
+        this._drawUnifiedWorkLayer(ctx, char, sprites, cfg, mode, workScale, {
+          fastTransition: true,
+          drawCostume: drawCostumeOnWork,
+          extraOffsetX: strollLerp * 0.35
+        });
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = smooth;
+        this._drawUnifiedFreeBody(ctx, char, sprites, cfg, mode, freeScale, {
+          drawCostume: !drawCostumeOnWork
+        });
+        ctx.restore();
+      } else {
+        this._drawUnifiedFreeBody(ctx, char, sprites, cfg, mode, 1);
+      }
+      return;
+    }
+
+    this._drawUnifiedWorkLayer(ctx, char, sprites, cfg, mode, 1);
+  }
+
+  _drawUnifiedWorkLayer(ctx, char, sprites, cfg, mode, extraScale = 1, opts = null) {
+    const fastTransition = Boolean(opts?.fastTransition);
+    const shouldDrawCostume = opts?.drawCostume !== false;
+    const extraOffsetX = opts?.extraOffsetX || 0;
+    const centerX = (cfg.centerX ?? 210) + extraOffsetX;
+    const bottomY = cfg.bottomY ?? 364;
+    const drawSize = cfg.drawSize ?? 336;
+    const maxTilt = cfg.mouseTiltMaxRad ?? 0.032;
+
+    const recentTypingMs = this.lastUpdateNowMs - (this.stateMachine.lastTypingActivityAt || -Infinity);
+    const isTypingActive = Boolean(
+      this.stateMachine.pressedKeys.size > 0
+      || this.stateMachine.leftStrikePulse > 0.06
+      || this.stateMachine.rightStrikePulse > 0.06
+      || this.stateMachine.keyStrikePulse > 0.06
+      || (recentTypingMs >= 0 && recentTypingMs < 240)
+    );
+
+    const { layerMode, bodyKey, armKey } = selectUnifiedLayeredKeys({
+      mode,
+      expression: this.stateMachine.getExpression(),
+      isTypingActive,
+      activeKeyZone: this.stateMachine.activeKeyZone,
+      keyStrikeCount: this.stateMachine.keyStrikeCount,
+      mouseButtons: this.stateMachine.mouseButtons,
+      clickPulse: this.stateMachine.clickPulse,
+      lastClickButton: this.stateMachine.lastClickButton,
+      sprites
+    });
+
+    // 过渡期间使用 1 次干净整图绘制（无 96 次 clip 裁剪开销），落稳后立刻无缝接回 60fps 局部跟鼠与弹性双臂
+    let fastImg = null;
+    if (fastTransition) {
+      if (layerMode === 'dualTyping') {
+        fastImg = this.stateMachine.lastTypedSide === 'left'
+          ? (sprites.unifiedTypeLeft || sprites.unifiedIdle)
+          : (sprites.unifiedTypeRight || sprites.unifiedIdle);
+      } else {
+        fastImg = sprites.unifiedIdle || sprites[bodyKey] || sprites.neutral;
+      }
+    }
+    const img = fastImg || sprites[bodyKey] || sprites.unifiedIdle || sprites.neutral;
+    if (!img) return;
+    const armImg = (!fastTransition && armKey) ? sprites[armKey] : null;
+
+    // 底部锚定微弹性：打字/点击 60-80ms Q弹压扁回弹、摸摸头轻压、戳脸轻晃、鼠标柔和微倾
+    const strikeEnergy = this.stateMachine.isHyper ? 1.25 : 1.0;
+    const tapSquash = clamp(this.stateMachine.keyStrikePulse * 0.028 * strikeEnergy, 0, 0.042);
+    const clickSquash = clamp(this.stateMachine.clickPulse * 0.020, 0, 0.028);
+    const patSquash = mode === 'PAT' ? (0.04 + clamp(this.patBounce.value * 0.01, -0.015, 0.05)) : 0;
+    const totalSquash = tapSquash + clickSquash + patSquash;
+
+    const scaleX = (1 + totalSquash * 0.65 + (mode === 'POKE' ? 0.032 : 0)) * extraScale;
+    const scaleY = (1 - totalSquash * 0.78) * extraScale;
+
+    const mouseTilt = this.stateMachine.features.pokeAndLook
+      ? clamp((this.stateMachine.mouseX - 0.5) * 2 * maxTilt, -maxTilt, maxTilt)
+      : 0;
+    const wheelTilt = clamp(this.stateMachine.wheelImpulse * 0.012, -0.016, 0.016);
+    const pokeSway = mode === 'POKE' ? Math.sin(this.time * 18) * (this.pokeBounce.value * 0.022) : 0;
+    const dizzySway = mode === 'DIZZY' ? Math.sin(this.time * 10) * 0.065 : 0;
+    const dozeSway = mode === 'DOZE' ? Math.sin(this.time * 1.1) * 0.022 : 0;
+    const rotation = mouseTilt + wheelTilt + pokeSway + dizzySway + dozeSway + this.idleTilt.value * 0.35;
+    const offsetX = mode === 'POKE' ? pokeSway * 38 : 0;
+
+    ctx.save();
+    ctx.translate(centerX + offsetX, bottomY);
+    ctx.rotate(rotation);
+    ctx.scale(scaleX, scaleY);
+    ctx.drawImage(img, -drawSize * 0.5, -drawSize, drawSize, drawSize);
+
+    if (!fastTransition && layerMode === 'dualTyping' && sprites.unifiedTypeArmLeft && sprites.unifiedTypeArmRight) {
+      // 实时动态键面发光涟漪
+      const glowRgb = char.id === 'gemini'
+        ? '138, 107, 255'
+        : (char.id === 'starlight' ? '192, 132, 252' : '56, 189, 248');
+      renderUnifiedTypingGlow(ctx, 'left', this.stateMachine.leftStrikePulse, cfg.typingArmRig, drawSize, glowRgb);
+      renderUnifiedTypingGlow(ctx, 'right', this.stateMachine.rightStrikePulse, cfg.typingArmRig, drawSize, glowRgb);
+      // 独立固定肘轴弹性双前臂（每键必动，彻底告别卡手！）
+      renderUnifiedTypingArm(ctx, sprites.unifiedTypeArmLeft, this.leftTypeDy.value, cfg.typingArmRig, drawSize);
+      renderUnifiedTypingArm(ctx, sprites.unifiedTypeArmRight, this.rightTypeDy.value, cfg.typingArmRig, drawSize);
+    } else if (armImg) {
+      const clickDrop = (this.stateMachine.mouseButtons.l || this.stateMachine.mouseButtons.r || this.stateMachine.clickPulse > 0.2) ? 1.8 : 0;
+      const wheelShiftY = clamp(this.stateMachine.wheelImpulse * 2.4, -3.5, 3.5);
+      renderUnifiedMouseArm(
+        ctx,
+        armImg,
+        this.unifiedArmDx.value,
+        this.unifiedArmDy.value + clickDrop + wheelShiftY,
+        cfg.mouseArmRig,
+        drawSize
+      );
+    }
+
+    // 工作态同步佩戴魔法变装配件（切回工作态不掉落！墨镜使用独立眼部精确锚点）
+    const activeCostume = shouldDrawCostume ? this._resolveEffectiveCostume() : 'none';
+    if (activeCostume !== 'none') {
+      const hAnchor = cfg.workHeadAnchor || { x: -2, y: -214, scale: 0.86 };
+      const eAnchor = cfg.workEyeAnchor || { x: -2.6, y: -180.5, scale: 0.90 };
+      const cSprite = this._getCostumeSprite(activeCostume, char.id);
+      const cPlacement = cfg.costumePlacements?.[activeCostume]?.work
+        || (activeCostume === 'nightcap' ? cfg.nightCapPlacement?.work : null)
+        || null;
+      drawCostumeAccessory(ctx, activeCostume, {
+        anchorX: hAnchor.x,
+        anchorY: hAnchor.y,
+        scale: hAnchor.scale,
+        eyeAnchor: eAnchor,
+        time: this.time,
+        theme: char.theme,
+        sway: rotation * 6,
+        costumeSprite: cSprite,
+        costumePlacement: cPlacement
+      });
+    }
+    ctx.restore();
+  }
+
+  _drawUnifiedFreeBody(ctx, char, sprites, cfg, mode, extraScale = 1, opts = null) {
+    const shouldDrawCostume = opts?.drawCostume !== false;
+    const act = this.stateMachine.freeAction || 'STAND';
+    const actT = this.stateMachine.freeActionElapsed || 0;
+    const centerX = (cfg.centerX ?? 210) + (this.stateMachine.strollOffsetX || 0);
+    const bottomY = 362;
+    const drawSize = 312;
+
+    // 脚底柔和接地投影（优先完整全身 fullStretch 时照常保留接地投影；仅老旧半身 stretch 图隐藏）
+    const isStretchHalf = act === 'STRETCH' && !sprites.fullStretch && Boolean(sprites.stretch);
+    const hopHeight = act === 'STROLL'
+      ? Math.abs(Math.sin(actT * 8.4)) * 9
+      : (act === 'PLAY_BUBBLE' ? Math.abs(Math.sin(actT * 4.2)) * 5 : (act === 'DRESS_UP' ? Math.sin(clamp(actT / 1.4, 0, 1) * Math.PI) * 14 : 0));
+
+    if (!isStretchHalf) {
+      ctx.save();
+      ctx.translate(centerX, bottomY - 12);
+      const shadowScale = clamp(1 - hopHeight * 0.025, 0.72, 1);
+      ctx.fillStyle = 'rgba(22, 34, 68, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 50 * shadowScale, 8 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 选择当前全身表演帧
+    let img = sprites.fullStand || sprites.unifiedIdle || sprites.neutral;
+    let breathY = Math.sin(this.time * 2.5) * 1.8;
+    let tilt = Math.sin(this.time * 1.6) * 0.015;
+    let scaleX = extraScale;
+    let scaleY = extraScale;
+
+    if (mode === 'PAT') {
+      img = sprites.fullBlink || img;
+      scaleX *= 1.03; scaleY *= 0.97;
+    } else if (mode === 'POKE' || mode === 'DIZZY') {
+      img = sprites.fullDaze || img;
+      tilt = Math.sin(this.time * 16) * 0.04;
+    } else if (act === 'SIP_TEA' && sprites.fullSipTea) {
+      img = sprites.fullSipTea;
+      breathY = Math.sin(this.time * 3.4) * 2.0;
+      tilt = Math.sin(actT * 2.6) * 0.035;
+    } else if (act === 'STRETCH' && (sprites.fullStretch || sprites.stretch)) {
+      if (sprites.fullStretch) {
+        img = sprites.fullStretch;
+        const p = clamp(actT / 3.8, 0, 1);
+        const swell = Math.sin(p * Math.PI);
+        scaleY *= 1 + swell * 0.045;
+        scaleX *= 1 - swell * 0.025;
+        tilt = Math.sin(actT * 2.8) * 0.032;
+      } else {
+        if (actT < 0.55 && sprites.stretch1) img = sprites.stretch1;
+        else if (actT < 1.55) img = sprites.stretch;
+        else if (actT < 3.15 && sprites.stretch3) img = sprites.stretch3;
+        else img = sprites.stretch1 || sprites.stretch;
+        scaleY *= 1.03;
+        scaleX *= 0.98;
+        tilt = Math.sin(actT * 2.8) * 0.03;
+      }
+    } else if (act === 'LOOK_AROUND') {
+      img = this.stateMachine.isBlinking ? (sprites.fullBlink || img) : img;
+      tilt = Math.sin(actT * 2.2) * 0.095;
+    } else if (act === 'STROLL') {
+      img = this.stateMachine.isBlinking ? (sprites.fullBlink || img) : img;
+      const stepWave = Math.sin(actT * 8.4);
+      tilt = stepWave * 0.065;
+      scaleX *= this.stateMachine.strollDir < 0 ? -1 : 1;
+      // 轻快踮脚弹性
+      const bounce = Math.abs(stepWave);
+      scaleX *= 1 + (1 - bounce) * 0.035;
+      scaleY *= 1 - (1 - bounce) * 0.04;
+    } else if (act === 'PLAY_BUBBLE') {
+      img = (Math.sin(actT * 3.2) > 0.25 && sprites.fullBlink) ? sprites.fullBlink : img;
+      tilt = Math.sin(actT * 3.8) * 0.055;
+    } else if (act === 'DRESS_UP') {
+      img = sprites.fullBlink || img;
+      // 魔法变装原地小转圈 Q 弹挤压
+      const spinP = clamp(actT / 1.1, 0, 1);
+      const flipCos = Math.cos(spinP * Math.PI * 2);
+      scaleX *= Math.sign(flipCos || 1) * Math.max(0.18, Math.abs(flipCos));
+      scaleY *= 1 + Math.sin(spinP * Math.PI) * 0.06;
+    } else if (this.stateMachine.isBlinking && sprites.fullBlink) {
+      img = sprites.fullBlink;
+    }
+
+    ctx.save();
+    ctx.translate(centerX, (isStretchHalf ? 378 : bottomY) - hopHeight + breathY);
+    ctx.rotate(tilt);
+    ctx.scale(scaleX, scaleY);
+    ctx.drawImage(img, -drawSize * 0.5, -drawSize, drawSize, drawSize);
+
+    // 自由全身态同步佩戴魔法变装配件（跟随歪头、踱步、转圈！墨镜精准对齐眼部锚点）
+    const activeCostume = shouldDrawCostume ? this._resolveEffectiveCostume() : 'none';
+    if (activeCostume !== 'none') {
+      const fh = cfg.fullHeadAnchor || { x: -1, y: -222, scale: 0.78 };
+      const fe = isStretchHalf
+        ? (cfg.stretchEyeAnchor || { x: 0, y: -165.8, scale: 0.86 })
+        : (cfg.fullEyeAnchor || { x: 0, y: -191.3, scale: 0.82 });
+      const cSprite = this._getCostumeSprite(activeCostume, char.id);
+      const poseKey = (act === 'STRETCH' && sprites.fullStretch) ? 'stretch' : 'full';
+      const cPlacement = cfg.costumePlacements?.[activeCostume]?.[poseKey]
+        || cfg.costumePlacements?.[activeCostume]?.full
+        || (activeCostume === 'nightcap' ? (cfg.nightCapPlacement?.[poseKey] || cfg.nightCapPlacement?.full) : null)
+        || null;
+      drawCostumeAccessory(ctx, activeCostume, {
+        anchorX: fh.x,
+        anchorY: isStretchHalf ? -196 : fh.y,
+        scale: fh.scale,
+        eyeAnchor: fe,
+        time: this.time,
+        theme: char.theme,
+        sway: tilt * 5,
+        costumeSprite: cSprite,
+        costumePlacement: cPlacement
+      });
+    }
+    ctx.restore();
+  }
+
+  _resolveEffectiveCostume() {
+    const active = this.stateMachine.activeCostume || 'none';
+    if (active !== 'none') return active;
+    if (this._isNightCapActive()) return 'nightcap';
+    return 'none';
+  }
+
   _drawCharacterInstance(ctx, inst, clipToDesk = false) {
     const cfg = getCharacter(inst.id);
     const sprites = this.images[inst.id];
     if (!sprites) return;
+
+    if (isUnifiedCharacter(cfg) && !inst.forceLegacyStretch) {
+      const uCfg = cfg.unifiedConfig || {};
+      const drawSize = uCfg.drawSize ?? 336;
+      const centerX = uCfg.centerX ?? 210;
+      const bottomY = uCfg.bottomY ?? 364;
+      const img = sprites.unifiedIdle || sprites.neutral;
+      if (!img) return;
+      ctx.save();
+      ctx.globalAlpha = inst.alpha ?? 1;
+      ctx.translate(centerX + (inst.offsetX || 0), bottomY + (inst.offsetY || 0));
+      ctx.rotate(inst.rotation ?? 0);
+      ctx.scale(inst.scaleX ?? 1, inst.scaleY ?? 1);
+      ctx.drawImage(img, -drawSize * 0.5, -drawSize, drawSize, drawSize);
+      if (inst.nightCap) {
+        ctx.save();
+        ctx.translate(0, -54);
+        this._drawNightCap(ctx, cfg);
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    const frameAnimator = typeof window !== 'undefined' ? window.FrameAnimator : null;
+    if (isFramePetCharacter(cfg) && frameAnimator) {
+      ctx.save();
+      ctx.globalAlpha = inst.alpha ?? 1;
+      frameAnimator.renderFramePet(ctx, {
+        character: cfg,
+        sprites,
+        expression: inst.expression || 'neutral',
+        time: this.time,
+        bodyOffsetX: inst.offsetX || 0,
+        bodyOffsetY: inst.offsetY || 0,
+        scaleX: inst.scaleX ?? 1,
+        scaleY: inst.scaleY ?? 1,
+        rotation: inst.rotation ?? 0,
+        clipToDesk
+      });
+      ctx.restore();
+      return;
+    }
+
+    const sleeveRenderer = typeof window !== 'undefined' ? window.SleeveArmRenderer : null;
+    if (isSmoothPetCharacter(cfg) && sleeveRenderer) {
+      ctx.save();
+      ctx.globalAlpha = inst.alpha ?? 1;
+      sleeveRenderer.renderSmoothBody(ctx, {
+        character: cfg,
+        sprites,
+        expression: inst.expression || 'neutral',
+        time: this.time,
+        bodyOffsetX: inst.offsetX || 0,
+        bodyOffsetY: inst.offsetY || 0,
+        scaleX: inst.scaleX ?? 1,
+        scaleY: inst.scaleY ?? 1,
+        rotation: inst.rotation ?? 0,
+        clipToDesk
+      });
+      ctx.restore();
+      return;
+    }
 
     const rig2DEngine = typeof window !== 'undefined' ? window.Rig2DEngine : null;
     if (isRig2DCharacter(cfg) && rig2DEngine) {
@@ -1248,7 +2063,7 @@ export class PetCanvasEngine {
   }
 
   /**
-   * 像素级 Alpha 检测：用于透明区域鼠标自动穿透
+   * 像素级 Alpha 检测（3x3 邻域最大 Alpha + 安全兜底，防止描边间隙误穿透与画布锁死）
    */
   isOpaqueAt(logicalX, logicalY) {
     const dpr = window.devicePixelRatio || 1;
@@ -1257,7 +2072,21 @@ export class PetCanvasEngine {
     if (px < 0 || py < 0 || px >= this.canvas.width || py >= this.canvas.height) {
       return false;
     }
-    const pixel = this.ctx.getImageData(px, py, 1, 1).data;
-    return pixel[3] > 12;
+    try {
+      const sx = Math.max(0, px - 1);
+      const sy = Math.max(0, py - 1);
+      const ex = Math.min(this.canvas.width - 1, px + 1);
+      const ey = Math.min(this.canvas.height - 1, py + 1);
+      const sw = ex - sx + 1;
+      const sh = ey - sy + 1;
+      const data = this.ctx.getImageData(sx, sy, sw, sh).data;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 12) return true;
+      }
+      return false;
+    } catch {
+      // 安全兜底：绝不因意外读取错误将宠物永久锁定在鼠标穿透状态
+      return true;
+    }
   }
 }

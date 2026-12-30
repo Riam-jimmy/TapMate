@@ -1,4 +1,5 @@
 import { mapVkToZone } from '../config/keymap.js';
+import { COSTUME_IDS, RANDOM_COSTUME_POOL } from './costume-renderer.js';
 
 export const IDLE_ACTION_DURATIONS = {
   YAWN: 3.2,
@@ -14,13 +15,50 @@ export const IDLE_ACTION_DURATIONS = {
   DIZZY: 1.2
 };
 
+export const FREE_ACTIONS = ['LOOK_AROUND', 'STRETCH', 'STROLL', 'PLAY_BUBBLE', 'SIP_TEA', 'DRESS_UP'];
+
+export const FREE_ACTION_DURATIONS = {
+  STAND: 3.0,
+  LOOK_AROUND: 4.2,
+  STRETCH: 3.8,
+  STROLL: 5.2,
+  PLAY_BUBBLE: 4.6,
+  SIP_TEA: 4.8,
+  DRESS_UP: 2.2
+};
+
+export const FLOATING_KEY_BADGE_MODES = ['key', 'symbol', 'off'];
+export const FREE_IDLE_DELAY_OPTIONS = [0, 3, 5, 10];
+export const COSTUME_MODES = ['auto', ...COSTUME_IDS];
+
+export function normalizeFloatingKeyBadgeMode(val) {
+  return FLOATING_KEY_BADGE_MODES.includes(val) ? val : 'key';
+}
+
+export function normalizeFreeIdleDelaySec(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 5;
+  if (n <= 0) return 0;
+  if (n <= 3) return 3;
+  if (n <= 7) return 5;
+  return 10;
+}
+
+export function normalizeCostumeMode(val) {
+  return COSTUME_MODES.includes(val) ? val : 'auto';
+}
+
 export const DEFAULT_FEATURES = {
   hyperTyping: true,
   keyEasterEggs: true,
   pokeAndLook: true,
   feeding: true,
   breakReminder: true,
-  visitorAndNightCap: true
+  visitorAndNightCap: true,
+  floatingKeyBadge: 'key',
+  freeIdleDelaySec: 5,
+  freeRoamBottom: false,
+  costumeMode: 'auto'
 };
 
 /**
@@ -41,7 +79,14 @@ export class PetStateMachine {
     this.calmThresholdMs = calmThresholdMs;
     this.actionThresholdMs = actionThresholdMs;
     this.dozeThresholdMs = dozeThresholdMs;
-    this.features = { ...DEFAULT_FEATURES, ...features };
+    this.features = {
+      ...DEFAULT_FEATURES,
+      ...features,
+      floatingKeyBadge: normalizeFloatingKeyBadgeMode(features?.floatingKeyBadge),
+      freeIdleDelaySec: normalizeFreeIdleDelaySec(features?.freeIdleDelaySec ?? DEFAULT_FEATURES.freeIdleDelaySec),
+      freeRoamBottom: Boolean(features?.freeRoamBottom),
+      costumeMode: normalizeCostumeMode(features?.costumeMode ?? DEFAULT_FEATURES.costumeMode)
+    };
 
     this.mode = 'ACTIVE';
     this.modeElapsed = 0;
@@ -51,11 +96,32 @@ export class PetStateMachine {
 
     this.lastInputTime = 0;
     this.pressedKeys = new Set();
+    this.keyDownAt = new Map();
     this.lastKeyDownTime = -Infinity;
     this.lastKeyUpTime = -Infinity;
     this.activeKeyZone = 'mid';
     this.keyStrikePulse = 0;
     this.keyStrikeCount = 0;
+
+    // 阶段 A：独立双敲键盘前臂弹拍追踪（零卡手，同键连打每次必有起落！）
+    this.leftStrikePulse = 0;
+    this.rightStrikePulse = 0;
+    this.lastTypedSide = 'right';
+    this.lastTypingActivityAt = -Infinity;
+
+    // 阶段 B/C：双形态活体桌宠（WORK 带键鼠 ↔ FREE_IDLE 完整全身自由态 & 魔法变装）
+    this.lifePhase = 'WORK';
+    this.freeBlend = 0; // 0 = 工作态，1 = 自由全身态
+    this.freeAction = 'STAND';
+    this.freeActionElapsed = 0;
+    this.freeActionDuration = FREE_ACTION_DURATIONS.STAND;
+    this.lastFreeAction = null;
+    this.activeCostume = this.features.costumeMode !== 'auto' ? this.features.costumeMode : 'none';
+    this.costumeChangedAt = -Infinity;
+    this.strollOffsetX = 0;
+    this.strollDir = 1;
+    this.mouseMoveAccum = 0;
+    this.dressUpSwapped = false;
 
     this.mouseX = 0.5;
     this.mouseY = 0.5;
@@ -88,14 +154,46 @@ export class PetStateMachine {
       backspaceGrumble: false,
       enterCelebrate: false,
       justStartedDizzy: false,
-      justTriggeredVisitor: false
+      justTriggeredVisitor: false,
+      justEnteredFreeIdle: false,
+      justReturnedToWork: false,
+      justChangedCostume: false
     };
   }
 
   setFeatures(nextFeatures = {}) {
-    this.features = { ...this.features, ...nextFeatures };
+    const prevCostumeMode = this.features.costumeMode;
+    this.features = {
+      ...this.features,
+      ...nextFeatures,
+      floatingKeyBadge: normalizeFloatingKeyBadgeMode(
+        nextFeatures.floatingKeyBadge !== undefined
+          ? nextFeatures.floatingKeyBadge
+          : this.features.floatingKeyBadge
+      ),
+      freeIdleDelaySec: normalizeFreeIdleDelaySec(
+        nextFeatures.freeIdleDelaySec !== undefined
+          ? nextFeatures.freeIdleDelaySec
+          : this.features.freeIdleDelaySec
+      ),
+      freeRoamBottom: nextFeatures.freeRoamBottom !== undefined
+        ? Boolean(nextFeatures.freeRoamBottom)
+        : this.features.freeRoamBottom,
+      costumeMode: normalizeCostumeMode(
+        nextFeatures.costumeMode !== undefined
+          ? nextFeatures.costumeMode
+          : this.features.costumeMode
+      )
+    };
     if (!this.features.hyperTyping) {
       this.isHyper = false;
+    }
+    if (this.features.freeIdleDelaySec === 0 && this.lifePhase === 'FREE_IDLE') {
+      this.lifePhase = 'WORK';
+    }
+    if (this.features.costumeMode !== prevCostumeMode && this.features.costumeMode !== 'auto') {
+      this.activeCostume = this.features.costumeMode;
+      this._pendingEvents.justChangedCostume = true;
     }
   }
 
@@ -106,16 +204,38 @@ export class PetStateMachine {
     this._pendingEvents.enterCelebrate = false;
     this._pendingEvents.justStartedDizzy = false;
     this._pendingEvents.justTriggeredVisitor = false;
+    this._pendingEvents.justEnteredFreeIdle = false;
+    this._pendingEvents.justReturnedToWork = false;
+    this._pendingEvents.justChangedCostume = false;
     return out;
   }
 
   onKeyDown(vkCode, nowMs) {
     const zone = mapVkToZone(vkCode);
     this.pressedKeys.add(vkCode);
+    this.keyDownAt.set(vkCode, nowMs);
     this.activeKeyZone = zone;
     this.lastKeyDownTime = nowMs;
+    this.lastTypingActivityAt = nowMs;
     this.keyStrikePulse = 1.0;
     this.keyStrikeCount += 1;
+
+    // 独立双敲键盘臂：左区->左臂砸下；右区->右臂砸下；中区/空格->严格左右交替！
+    let strikeSide;
+    if (zone === 'left') {
+      strikeSide = 'left';
+    } else if (zone === 'right') {
+      strikeSide = 'right';
+    } else {
+      strikeSide = this.lastTypedSide === 'left' ? 'right' : 'left';
+    }
+    this.lastTypedSide = strikeSide;
+    if (strikeSide === 'left') {
+      this.leftStrikePulse = 1.0;
+    } else {
+      this.rightStrikePulse = 1.0;
+    }
+
     this._registerInput(nowMs);
 
     if (this.features.keyEasterEggs) {
@@ -151,6 +271,7 @@ export class PetStateMachine {
 
   onKeyUp(vkCode, nowMs) {
     this.pressedKeys.delete(vkCode);
+    this.keyDownAt.delete(vkCode);
     if (this.pressedKeys.size === 0) {
       this.lastKeyUpTime = nowMs;
     }
@@ -161,7 +282,15 @@ export class PetStateMachine {
     const dy = ny - this.mouseY;
     this.mouseX = Math.max(0, Math.min(1, nx));
     this.mouseY = Math.max(0, Math.min(1, ny));
-    if (Math.hypot(dx, dy) > 0.008) {
+    const step = Math.hypot(dx, dy);
+    // 防微抖：自由态下累计有效位移 > 0.015 才切回工作态
+    if (this.lifePhase === 'FREE_IDLE') {
+      this.mouseMoveAccum += step;
+      if (this.mouseMoveAccum > 0.015) {
+        this.mouseMoveAccum = 0;
+        this._registerInput(nowMs);
+      }
+    } else if (step > 0.008) {
       this._registerInput(nowMs);
     }
   }
@@ -203,11 +332,18 @@ export class PetStateMachine {
 
   _registerInput(nowMs) {
     this.lastInputTime = nowMs;
+    this.mouseMoveAccum = 0;
     this.nextActionDelayMs = this.actionThresholdMs;
     this.visitorTriggeredInIdle = false;
 
     if (this.mode === 'DRAGGED' || this.mode === 'WALL_HANG' || this.mode === 'WALL_PEEK') {
       return;
+    }
+
+    if (this.lifePhase === 'FREE_IDLE') {
+      this.lifePhase = 'WORK';
+      this.strollOffsetX = 0;
+      this._pendingEvents.justReturnedToWork = true;
     }
 
     if (this.mode === 'DOZE') {
@@ -223,6 +359,35 @@ export class PetStateMachine {
       this.modeDuration = 0;
       this.patCombo = 0;
     }
+  }
+
+  triggerFreeAction(actionName, nowMs = performance.now()) {
+    if (this.mode === 'DRAGGED' || this.dockSide) return false;
+    const valid = FREE_ACTIONS.includes(actionName) ? actionName : 'STAND';
+    if (this.lifePhase !== 'FREE_IDLE') {
+      this.lifePhase = 'FREE_IDLE';
+      this._pendingEvents.justEnteredFreeIdle = true;
+    }
+    this.freeAction = valid;
+    this.freeActionElapsed = 0;
+    this.freeActionDuration = FREE_ACTION_DURATIONS[valid] || 4.0;
+    this.lastFreeAction = valid;
+    this.dressUpSwapped = false;
+    this.lastInputTime = Math.min(this.lastInputTime, nowMs - (this.features.freeIdleDelaySec || 5) * 1000 - 100);
+    return true;
+  }
+
+  applyCostume(costumeId) {
+    const normalized = COSTUME_IDS.includes(costumeId) ? costumeId : 'none';
+    this.activeCostume = normalized;
+    this._pendingEvents.justChangedCostume = true;
+    return this.activeCostume;
+  }
+
+  pickNextRandomCostume() {
+    const pool = RANDOM_COSTUME_POOL.filter((id) => id !== this.activeCostume);
+    const next = pool[Math.floor(this.random() * pool.length) % pool.length] || 'headphones';
+    return this.applyCostume(next);
   }
 
   setDragged(isDragged, nowMs) {
@@ -363,8 +528,74 @@ export class PetStateMachine {
 
   update(dtSec, nowMs, date = null) {
     this.keyStrikePulse = Math.max(0, this.keyStrikePulse - dtSec * 11.0);
+    this.leftStrikePulse = Math.max(0, this.leftStrikePulse - dtSec * 9.5);
+    this.rightStrikePulse = Math.max(0, this.rightStrikePulse - dtSec * 9.5);
     this.clickPulse = Math.max(0, this.clickPulse - dtSec * 6.5);
     this.wheelImpulse *= Math.max(0, 1 - dtSec * 8);
+
+    // 防卡键自愈：清理超过 1800ms 未收到 keyup 的滞留键位（防切窗/输入法漏 ku 导致卡手）
+    if (this.pressedKeys.size > 0) {
+      for (const [vk, downTs] of this.keyDownAt.entries()) {
+        if (nowMs - downTs > 1800) {
+          this.pressedKeys.delete(vk);
+          this.keyDownAt.delete(vk);
+        }
+      }
+      if (this.pressedKeys.size === 0) {
+        this.lastKeyUpTime = nowMs;
+      }
+    }
+
+    // 双形态平滑过渡系数 freeBlend：切入自由态 240ms，切回工作态 180ms（柔和不急闪）
+    const targetBlend = this.lifePhase === 'FREE_IDLE' ? 1 : 0;
+    const blendRate = targetBlend > this.freeBlend ? (1 / 0.24) : (1 / 0.18);
+    if (this.freeBlend < targetBlend) {
+      this.freeBlend = Math.min(1, this.freeBlend + dtSec * blendRate);
+    } else if (this.freeBlend > targetBlend) {
+      this.freeBlend = Math.max(0, this.freeBlend - dtSec * blendRate);
+    }
+    // 切回工作态期间让散步偏移柔和归零，绝不突然“啪”地跳回中央
+    if (this.lifePhase === 'WORK' && Math.abs(this.strollOffsetX) > 0.05) {
+      this.strollOffsetX *= Math.max(0, 1 - dtSec * 11);
+      if (Math.abs(this.strollOffsetX) <= 0.05) this.strollOffsetX = 0;
+    }
+
+    // 自由全身态演出调度
+    if (this.lifePhase === 'FREE_IDLE' && !this.dockSide && this.mode !== 'DRAGGED') {
+      this.freeActionElapsed += dtSec;
+      if (this.freeAction === 'DRESS_UP' && !this.dressUpSwapped && this.freeActionElapsed >= 0.72) {
+        this.dressUpSwapped = true;
+        if (this.features.costumeMode === 'auto') {
+          this.pickNextRandomCostume();
+        }
+      }
+      if (this.freeAction === 'STROLL') {
+        this.strollOffsetX += this.strollDir * 28 * dtSec;
+        if (this.strollOffsetX > 42) {
+          this.strollOffsetX = 42;
+          this.strollDir = -1;
+        } else if (this.strollOffsetX < -42) {
+          this.strollOffsetX = -42;
+          this.strollDir = 1;
+        }
+      } else {
+        this.strollOffsetX *= Math.max(0, 1 - dtSec * 4.5);
+      }
+
+      if (this.freeActionElapsed >= this.freeActionDuration) {
+        const allowDressUp = this.features.costumeMode === 'auto';
+        const pool = FREE_ACTIONS.filter((a) => {
+          if (a === 'DRESS_UP' && !allowDressUp) return false;
+          return a !== this.lastFreeAction;
+        });
+        const nextAct = pool[Math.floor(this.random() * pool.length) % pool.length] || 'LOOK_AROUND';
+        this.lastFreeAction = nextAct;
+        this.freeAction = nextAct;
+        this.freeActionElapsed = 0;
+        this.freeActionDuration = FREE_ACTION_DURATIONS[nextAct] || 4.2;
+        this.dressUpSwapped = false;
+      }
+    }
 
     // 疯狂打字回落冷却
     if (this.isHyper) {
@@ -397,6 +628,28 @@ export class PetStateMachine {
 
     const idleMs = Math.max(0, nowMs - this.lastInputTime);
     this.modeElapsed += dtSec;
+
+    // 自由整体人待机触发（默认停手 5s；可在设置页设为 3s/5s/10s/关闭）
+    const freeDelaySec = this.features.freeIdleDelaySec;
+    if (
+      freeDelaySec > 0
+      && this.lifePhase === 'WORK'
+      && !this.dockSide
+      && this.mode !== 'DRAGGED'
+      && this.mode !== 'PAT'
+      && this.mode !== 'POKE'
+      && this.mode !== 'FEED'
+      && this.mode !== 'REMIND'
+      && this.mode !== 'DIZZY'
+      && this.pressedKeys.size === 0
+      && idleMs >= freeDelaySec * 1000
+    ) {
+      this.lifePhase = 'FREE_IDLE';
+      this.freeAction = 'STAND';
+      this.freeActionElapsed = 0;
+      this.freeActionDuration = 2.6;
+      this._pendingEvents.justEnteredFreeIdle = true;
+    }
 
     // 久坐喝水 / 整点报时计时
     if (this.features.breakReminder && !this.dockSide && this.mode !== 'DRAGGED') {

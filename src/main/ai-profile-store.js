@@ -1,15 +1,23 @@
-const CAPABILITIES = ['image', 'chat', 'both'];
-const PROVIDERS = ['gemini', 'openai'];
+const CAPABILITIES = ['image', 'chat', 'video', 'both'];
+const PROVIDERS = ['gemini', 'volcengine', 'openai'];
 
 const DEFAULT_MODELS = {
   gemini: {
     image: 'gemini-2.5-flash-image',
     chat: 'gemini-2.5-flash',
+    video: 'veo-2.0-generate-001',
     both: 'gemini-2.5-flash-image'
+  },
+  volcengine: {
+    image: 'doubao-seedream-3-0-t2i-250415',
+    chat: 'doubao-1-5-vision-pro-32k-250115',
+    video: 'doubao-seedance-1-0-pro-250528',
+    both: 'doubao-seedance-1-0-pro-250528'
   },
   openai: {
     image: 'gpt-image-1',
     chat: 'gpt-4o-mini',
+    video: 'sora-2',
     both: 'gpt-image-1'
   }
 };
@@ -19,7 +27,9 @@ function normalizeCapability(cap) {
 }
 
 function normalizeProvider(provider) {
-  return provider === 'openai' ? 'openai' : 'gemini';
+  if (provider === 'openai') return 'openai';
+  if (provider === 'volcengine') return 'volcengine';
+  return 'gemini';
 }
 
 function sanitizeProfileId(rawId) {
@@ -35,12 +45,13 @@ function sanitizeProfile(raw = {}, fallbackId = null) {
   const provider = normalizeProvider(raw.provider);
   const capability = normalizeCapability(raw.capability);
   const id = sanitizeProfileId(raw.id || fallbackId);
-  const defaultModel = DEFAULT_MODELS[provider][capability];
+  const defaultModel = DEFAULT_MODELS[provider][capability] || DEFAULT_MODELS[provider].both;
   const model = String(raw.model || defaultModel).trim().slice(0, 120) || defaultModel;
   const endpoint = String(raw.endpoint || '').trim().replace(/\/+$/, '').slice(0, 260);
   const apiKey = String(raw.apiKey || '').trim().slice(0, 512);
+  const providerLabel = provider === 'openai' ? 'OpenAI' : (provider === 'volcengine' ? '即梦/方舟' : 'Gemini');
   const name =
-    String(raw.name || `${provider === 'openai' ? 'OpenAI' : 'Gemini'} (${model})`)
+    String(raw.name || `${providerLabel} (${model})`)
       .trim()
       .slice(0, 40) || '未命名 AI';
 
@@ -134,29 +145,38 @@ function migrateLegacyAiConfig(rawSettings = {}) {
     const preferredChat = existingProfiles.find((p) => p.capability === 'chat' || p.capability === 'both');
     settings.activeChatAiId = preferredChat ? preferredChat.id : null;
   }
+  if (!settings.activeVideoAiId || !ids.has(settings.activeVideoAiId)) {
+    const preferredVideo = existingProfiles.find((p) => p.capability === 'video');
+    settings.activeVideoAiId = preferredVideo ? preferredVideo.id : null;
+  }
 
   return syncLegacyAiConfigProjection(settings);
 }
 
 function profileSupportsRole(profile, role) {
   if (!profile) return false;
+  if (role === 'video') {
+    return profile.capability === 'video';
+  }
   if (profile.capability === 'both') return true;
   return profile.capability === role;
 }
 
 /**
- * 解析当前工作流角色 ('image' | 'chat') 实际生效的 AI 配置
+ * 解析当前工作流角色 ('image' | 'chat' | 'video') 实际生效的 AI 配置
  */
 function resolveActiveAiConfig(rawSettings = {}, role = 'image') {
   const settings = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
   const profiles = Array.isArray(settings.aiProfiles) ? settings.aiProfiles : [];
-  const activeId = role === 'chat' ? settings.activeChatAiId : settings.activeImageAiId;
+  const activeId = role === 'chat'
+    ? settings.activeChatAiId
+    : (role === 'video' ? settings.activeVideoAiId : settings.activeImageAiId);
 
   let chosen = activeId ? profiles.find((p) => p.id === activeId && String(p.apiKey || '').trim()) : null;
   if (!chosen) {
     chosen = profiles.find((p) => profileSupportsRole(p, role) && String(p.apiKey || '').trim()) || null;
   }
-  if (!chosen) {
+  if (!chosen && role !== 'video') {
     chosen = profiles.find((p) => String(p.apiKey || '').trim()) || null;
   }
 
@@ -167,8 +187,20 @@ function resolveActiveAiConfig(rawSettings = {}, role = 'image') {
       capability: chosen.capability,
       provider: chosen.provider,
       endpoint: chosen.endpoint || '',
-      model: chosen.model || DEFAULT_MODELS[chosen.provider][role === 'chat' ? 'chat' : 'image'],
+      model: chosen.model || DEFAULT_MODELS[chosen.provider][role] || DEFAULT_MODELS[chosen.provider].both,
       apiKey: chosen.apiKey || ''
+    };
+  }
+
+  if (role === 'video') {
+    return {
+      id: null,
+      name: '未配置视频 AI',
+      capability: 'video',
+      provider: 'gemini',
+      endpoint: '',
+      model: DEFAULT_MODELS.gemini.video,
+      apiKey: ''
     };
   }
 
@@ -210,6 +242,9 @@ function upsertAiProfile(rawSettings = {}, profileInput = {}) {
   if (!settings.activeChatAiId && profileSupportsRole(clean, 'chat')) {
     settings.activeChatAiId = clean.id;
   }
+  if (!settings.activeVideoAiId && clean.capability === 'video') {
+    settings.activeVideoAiId = clean.id;
+  }
 
   return {
     profile: clean,
@@ -231,6 +266,10 @@ function deleteAiProfile(rawSettings = {}, profileId) {
     const fallback = settings.aiProfiles.find((p) => profileSupportsRole(p, 'chat')) || settings.aiProfiles[0];
     settings.activeChatAiId = fallback ? fallback.id : null;
   }
+  if (settings.activeVideoAiId === profileId) {
+    const fallback = settings.aiProfiles.find((p) => p.capability === 'video');
+    settings.activeVideoAiId = fallback ? fallback.id : null;
+  }
 
   return {
     removed,
@@ -246,6 +285,8 @@ function setActiveAiProfile(rawSettings = {}, { role, profileId } = {}) {
   }
   if (role === 'chat') {
     settings.activeChatAiId = validProfile ? validProfile.id : null;
+  } else if (role === 'video') {
+    settings.activeVideoAiId = validProfile ? validProfile.id : null;
   } else {
     settings.activeImageAiId = validProfile ? validProfile.id : null;
   }
@@ -287,6 +328,27 @@ async function testAiProfileConnection(rawProfile = {}, fetchImpl = globalThis.f
       };
     }
 
+    if (profile.provider === 'volcengine') {
+      const base = (profile.endpoint || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '');
+      const arkUrl = `${base}/contents/generations/tasks?page_num=1&page_size=1`;
+      const res = await fetchImpl(arkUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${profile.apiKey}` },
+        signal: controller.signal
+      });
+      const latencyMs = Date.now() - startedAt;
+      if (res.ok) {
+        return { ok: true, status: res.status, latencyMs, message: `即梦/方舟接口连接成功 (${latencyMs}ms)` };
+      }
+      const errText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        status: res.status,
+        latencyMs,
+        message: `HTTP ${res.status}: ${errText.slice(0, 140) || '方舟鉴权或地址异常'}`
+      };
+    }
+
     const base = (profile.endpoint || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const modelsUrl = base.endsWith('/chat/completions')
       ? base.replace(/\/chat\/completions$/, '/models')
@@ -303,7 +365,7 @@ async function testAiProfileConnection(rawProfile = {}, fetchImpl = globalThis.f
     }
 
     // 部分中转站未开放 /models 但支持 /chat/completions
-    if (profile.capability !== 'image') {
+    if (profile.capability !== 'image' && profile.capability !== 'video') {
       const chatUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
       const pingRes = await fetchImpl(chatUrl, {
         method: 'POST',

@@ -1,6 +1,8 @@
 const {
   validateReferenceImageWithVision,
-  reviewGeneratedAssetWithVision
+  reviewGeneratedAssetWithVision,
+  reviewSpriteSheetWithVision,
+  reviewAnchoredFrameWithVision
 } = require('./ai-quality-reviewer');
 
 const STUDIO_SLOTS = [
@@ -566,11 +568,436 @@ async function runAgenticPetPipeline({
   return { validation, images, reviews };
 }
 
+const SPRITE_SHEET_PROMPTS = {
+  core:
+    'Create a clean 1:1 square 2x2 sprite sheet grid containing 4 separate Bongo-Cat-style desktop pet animation frames of the EXACT character from Reference Image 1 sitting behind a cute rounded light-pastel desk (waist-up, facing forward toward the viewer). Every quadrant MUST show the character together with the SAME rounded curved desk in front, a tiny inverted white mouse on a small pad on the viewer\'s LEFT side of the desk, and a tiny compact mechanical keyboard on the viewer\'s RIGHT side of the desk (100% locked desk/mouse/keyboard geometry and camera angle across all 4 quadrants so frames swap cleanly with zero jitter!). Remember viewer perspective: character\'s RIGHT hand is on viewer\'s LEFT (operating mouse); character\'s LEFT hand is on viewer\'s RIGHT (operating keyboard). Keep a SOLID flat bright neon green chroma background (#00FF00) around all sides including at least 5% green margin below the desk, with NO grid divider lines, NO text, NO numbers, NO white sticker cutout border, NO comic motion/speed lines:\n' +
+    '- Top-Left quadrant (Idle): Both hands physically rest ON the peripherals in front of the character — character\'s RIGHT hand (viewer\'s LEFT) rests directly ON TOP of the mouse, and character\'s LEFT hand (viewer\'s RIGHT) hovers/rests right above the keyboard.\n' +
+    '- Top-Right quadrant (Mouse Click): Character\'s RIGHT hand (viewer\'s LEFT) reaches forward and presses/clicks firmly DOWN directly ON the mouse button, while character\'s LEFT hand (viewer\'s RIGHT) stays still near the keyboard.\n' +
+    '- Bottom-Left quadrant (Keyboard Tap): Character\'s LEFT hand (viewer\'s RIGHT) lifts slightly and taps cleanly DOWN directly ON the keyboard keys, while character\'s RIGHT hand (viewer\'s LEFT) remains resting gently ON the mouse.\n' +
+    '- Bottom-Right quadrant (Keyboard + Mouse Combo): Character\'s RIGHT hand (viewer\'s LEFT) clicks DOWN on the mouse AT THE SAME TIME as character\'s LEFT hand (viewer\'s RIGHT) taps DOWN on the keyboard (focused cute gaming/typing expression; hands must touch the mouse and keyboard, NEVER floating at chest level).\n' +
+    'CRITICAL: Preserve Reference Image 1 original rendering style (3D chibi or 2D anime), glasses, hair, face, and outfit faithfully with ZERO white sticker outline. Ensure hands visually contact/rest on the mouse and keyboard in every quadrant and keep character size and desk placement identical in all 4 quadrants!',
+  extra:
+    'Create a clean 1:1 square 2x2 sprite sheet grid containing 4 optional expression/action frames of the EXACT SAME character from Reference Image 1. Keep a SOLID flat bright neon green background (#00FF00), with NO grid divider lines, NO text, NO numbers, NO white sticker border:\n' +
+    '- Top-Left quadrant (Blink): Same waist-up sitting pose behind the cute desk with mouse on viewer\'s left & keyboard on viewer\'s right, hands resting on peripherals, happy closed smiling eyes.\n' +
+    '- Top-Right quadrant (Yawn): Same waist-up sitting pose behind the cute desk, cute sleepy yawning open mouth with gentle blush.\n' +
+    '- Bottom-Left quadrant (Stretch): Sitting behind the desk raising both arms high overhead in an adorable happy stretch (^w^).\n' +
+    '- Bottom-Right quadrant (Lifted): NO desk — full-body dangling pose gently lifted in mid-air by the collar, kicking tiny legs/feet (> <).\n' +
+    'Strictly preserve hair color, ornaments, outfit, and exact rendering style from Reference Image 1 without adding white cutout borders.'
+};
+
+async function generateSpriteSheetRaw({
+  sheetType = 'core',
+  referenceImageDataUrl,
+  characterSummary = '',
+  customPrompt = '',
+  customNote = '',
+  aiConfig = {}
+}) {
+  const apiKey = String(aiConfig.apiKey || '').trim();
+  if (!apiKey) {
+    throw new Error('请先在「多 AI 配置中心」填写并指派生图 AI');
+  }
+  const overridden = customPrompt && String(customPrompt).trim();
+  const basePrompt = overridden ? String(customPrompt).trim() : (SPRITE_SHEET_PROMPTS[sheetType] || SPRITE_SHEET_PROMPTS.core);
+  const fullPrompt = [
+    basePrompt,
+    characterSummary ? `Character traits to preserve: ${characterSummary}.` : '',
+    customNote ? `Extra note: ${customNote}` : ''
+  ].filter(Boolean).join(' ');
+
+  const refImage = parseBase64Image(referenceImageDataUrl);
+  const provider = aiConfig.provider === 'openai' ? 'openai' : 'gemini';
+  const args = {
+    apiKey,
+    endpoint: aiConfig.endpoint || '',
+    model: aiConfig.model || '',
+    refImage,
+    extraRefImage: null,
+    prompt: fullPrompt
+  };
+  const dataUrl = provider === 'openai'
+    ? await generateWithOpenAI(args)
+    : await generateWithGemini(args);
+  return { sheetType, dataUrl };
+}
+
+/**
+ * 一键生成 2x2 动作图集 + 会话 AI 整体终审打分（不达标带反馈重绘，保留最高分）
+ */
+async function generateSpriteSheetWithReview({
+  sheetType = 'core',
+  referenceImageDataUrl,
+  characterSummary = '',
+  customPrompt = '',
+  customReviewPrompt = '',
+  customNote = '',
+  imageAiConfig = {},
+  chatAiConfig = null,
+  maxRetries = 2,
+  generatorFn = generateSpriteSheetRaw,
+  reviewerFn = reviewSpriteSheetWithVision,
+  onProgress = null
+} = {}) {
+  const hasReviewer = Boolean(chatAiConfig && String(chatAiConfig.apiKey || '').trim());
+  const totalRounds = hasReviewer ? Math.max(1, 1 + Math.min(4, Number(maxRetries ?? 2))) : 1;
+
+  let feedbackNote = '';
+  let best = null;
+
+  for (let round = 1; round <= totalRounds; round++) {
+    const combinedNote = [
+      customNote ? String(customNote).trim() : '',
+      feedbackNote ? `CRITICAL FIX FROM HOLISTIC QA REVIEW: ${feedbackNote}` : ''
+    ].filter(Boolean).join(' ');
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'generating',
+        sheetType,
+        round,
+        totalRounds,
+        message: round === 1
+          ? `正在一次性生成「${sheetType === 'extra' ? '扩展表情' : '核心 2×2 动作'}」一体图集...`
+          : `整体审片未达标，正在重绘图集（第 ${round}/${totalRounds} 轮）...`
+      });
+    }
+
+    const gen = await generatorFn({
+      sheetType,
+      referenceImageDataUrl,
+      characterSummary,
+      customPrompt,
+      customNote: combinedNote,
+      aiConfig: imageAiConfig
+    });
+
+    if (!hasReviewer) {
+      return {
+        sheetType,
+        dataUrl: gen.dataUrl,
+        score: null,
+        passed: true,
+        attempts: round,
+        defects: [],
+        reviewSkipped: true
+      };
+    }
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'reviewing',
+        sheetType,
+        round,
+        totalRounds,
+        message: '会话 AI 正在对整张 2×2 图集做整体一致性评分...'
+      });
+    }
+
+    let review;
+    try {
+      review = await reviewerFn({
+        sheetType,
+        referenceImageDataUrl,
+        sheetImageDataUrl: gen.dataUrl,
+        customReviewPrompt,
+        chatAiConfig
+      });
+    } catch (err) {
+      review = { passed: true, score: 80, defects: [`审片跳过：${err.message || err}`], fixPrompt: '' };
+    }
+
+    const candidate = {
+      sheetType,
+      dataUrl: gen.dataUrl,
+      score: review.score,
+      passed: review.passed,
+      attempts: round,
+      defects: review.defects || [],
+      reviewSkipped: false
+    };
+    if (!best || candidate.score > best.score) best = candidate;
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: review.passed ? 'passed' : 'retrying',
+        sheetType,
+        round,
+        totalRounds,
+        score: review.score,
+        passed: review.passed,
+        defects: review.defects,
+        message: review.passed
+          ? `图集整体终审通过（${review.score}/100）！`
+          : `图集得分 ${review.score}/100${round < totalRounds ? `（${(review.defects || []).join('；')}），正在重绘...` : '，已保留最高分图集'}`
+      });
+    }
+
+    if (review.passed) return best;
+    feedbackNote = review.fixPrompt || (review.defects || []).join('; ') || 'Fix 2x2 grid consistency and solid #00FF00 background.';
+  }
+
+  return best;
+}
+
+const ANCHORED_FRAME_PROMPTS = {
+  frameIdle:
+    'Generate a SINGLE clean square 1:1 chibi desktop pet sprite of the EXACT character from Reference Image 1 sitting behind a cute rounded light-pastel desk (waist-up, facing forward toward the viewer). MUST include the rounded desk in front, a tiny inverted white mouse on a soft pad on the viewer\'s LEFT side of the desk, and a compact mechanical mini keyboard on the viewer\'s RIGHT side of the desk. Hands MUST physically rest ON the peripherals: character\'s RIGHT hand (viewer\'s LEFT) rests softly ON the white mouse, and character\'s LEFT hand (viewer\'s RIGHT) rests calmly beside/above the keyboard. Keep a SOLID flat bright neon green chroma background (#00FF00) around all sides with at least 6% green margin below the desk. Preserve Reference Image 1 original rendering style (3D chibi / 2D anime / furry / pixel), hair, glasses, and outfit faithfully with NO white sticker cutout halo, NO text, NO comic speed lines.',
+  frameTapLeft:
+    'Using Reference Image 1 (the LOCKED IDLE desk sprite) as the EXACT pixel-locked base: KEEP the character\'s head, hair, face, glasses, clothing, body posture, desk outline, mouse position (viewer\'s left), and keyboard position (viewer\'s right) 100% IDENTICAL and unshifted. ONLY edit the character\'s RIGHT hand (on the viewer\'s LEFT side) so the fingers/index finger noticeably press DOWN onto the mouse left button with a cute crisp click pose, while the character\'s LEFT hand (viewer\'s RIGHT) stays still near the keyboard. Maintain SOLID #00FF00 green background, NO white border, NO floating speed lines.',
+  frameTapRight:
+    'Using Reference Image 1 (the LOCKED IDLE desk sprite) as the EXACT pixel-locked base: KEEP the character\'s head, hair, face, glasses, clothing, body posture, desk outline, mouse position (viewer\'s left), and keyboard position (viewer\'s right) 100% IDENTICAL and unshifted. ONLY edit the character\'s LEFT hand (on the viewer\'s RIGHT side) so it visibly lifts and taps DOWN onto the keyboard keys cleanly, while the character\'s RIGHT hand (viewer\'s LEFT) remains resting gently on the mouse. Maintain SOLID #00FF00 green background, NO white border, NO comic speed lines.',
+  frameTapBoth:
+    'Using Reference Image 1 (the LOCKED IDLE desk sprite) as the EXACT pixel-locked base: KEEP the character\'s head, hair, eyes, glasses, clothing, body posture, desk outline, mouse (viewer\'s left), and keyboard (viewer\'s right) 100% IDENTICAL and unshifted. Edit BOTH hands at the same time: character\'s RIGHT hand (viewer\'s LEFT) presses DOWN clicking the mouse WHILE character\'s LEFT hand (viewer\'s RIGHT) presses DOWN tapping the keyboard keys simultaneously. Maintain SOLID #00FF00 green background, NO white border, NO speed lines.',
+  frameBlink:
+    'Using Reference Image 1 (the LOCKED IDLE desk sprite) as base: keep head, hair, outfit, hands on mouse/keyboard, desk, mouse, and keyboard 100% IDENTICAL, ONLY close both eyes gently into happy curved smiling eyelids (cute blink behind glasses if worn). Solid #00FF00 green background.',
+  frameYawn:
+    'Using Reference Image 1 (the LOCKED IDLE desk sprite) as base: keep hair, outfit, desk, mouse, and keyboard 100% IDENTICAL, change facial expression to a cute sleepy yawning mouth with rosy blush and slightly teary half-closed eyes. Solid #00FF00 green background.',
+  frameStretch:
+    'Using Reference Image 1 (the LOCKED IDLE desk sprite) as base: keep face, hair, outfit, and desk 100% consistent, raise both cute arms high overhead above the desk in a big happy stretch (^w^). Solid #00FF00 green background.',
+  frameLifted:
+    'Using the EXACT character identity and style from Reference Image 1: generate a full-body dangling pose gently lifted in mid-air by the collar (NO desk, NO keyboard, NO mouse), kicking tiny legs playfully (> <), SOLID flat #00FF00 green background, NO white sticker border.'
+};
+
+const ANCHORED_CORE_KEYS = ['frameIdle', 'frameTapLeft', 'frameTapRight', 'frameTapBoth'];
+const ANCHORED_EXTRA_KEYS = ['frameBlink', 'frameYawn', 'frameStretch', 'frameLifted'];
+
+const ANCHORED_FRAME_LABELS = {
+  frameIdle: '待机锁定底图',
+  frameTapLeft: '右手点鼠标帧',
+  frameTapRight: '左手敲键盘帧',
+  frameTapBoth: '键鼠同按联动帧',
+  frameBlink: '开心眨眼帧',
+  frameYawn: '可爱哈欠帧',
+  frameStretch: '高举伸懒腰帧',
+  frameLifted: '拎起悬空帧'
+};
+
+async function generateAnchoredFrameRaw({
+  frameKey = 'frameIdle',
+  referenceImageDataUrl,
+  baseIdleDataUrl = null,
+  characterSummary = '',
+  customPrompt = '',
+  customNote = '',
+  aiConfig = {}
+}) {
+  const apiKey = String(aiConfig.apiKey || '').trim();
+  if (!apiKey) {
+    throw new Error('请先在「多 AI 配置中心」填写并指派生图 AI');
+  }
+  const useAnchoredBase = Boolean(baseIdleDataUrl && frameKey !== 'frameIdle' && frameKey !== 'frameLifted');
+  const sourceImageUrl = useAnchoredBase ? baseIdleDataUrl : referenceImageDataUrl;
+  const defaultPrompt = ANCHORED_FRAME_PROMPTS[frameKey] || ANCHORED_FRAME_PROMPTS.frameIdle;
+
+  let basePrompt = defaultPrompt;
+  if (customPrompt && String(customPrompt).trim()) {
+    const customStr = String(customPrompt).trim();
+    if (frameKey === 'frameIdle' || frameKey === 'frameLifted') {
+      basePrompt = customStr;
+    } else {
+      const actionSpec = ANCHORED_FRAME_PROMPTS[frameKey] || '';
+      basePrompt = `${customStr}\nTarget frame edit instruction for ${frameKey}: ${actionSpec}`;
+    }
+  }
+
+  const fullPrompt = [
+    basePrompt,
+    characterSummary ? `Character traits to preserve: ${characterSummary}.` : '',
+    customNote ? `Extra note: ${customNote}` : ''
+  ].filter(Boolean).join(' ');
+
+  const refImage = parseBase64Image(sourceImageUrl);
+  const extraRefImage = (useAnchoredBase && referenceImageDataUrl && frameKey !== 'frameIdle')
+    ? parseBase64Image(referenceImageDataUrl)
+    : null;
+
+  const provider = aiConfig.provider === 'openai' ? 'openai' : 'gemini';
+  const args = {
+    apiKey,
+    endpoint: aiConfig.endpoint || '',
+    model: aiConfig.model || '',
+    refImage,
+    extraRefImage,
+    prompt: fullPrompt
+  };
+  const dataUrl = provider === 'openai'
+    ? await generateWithOpenAI(args)
+    : await generateWithGemini(args);
+  return { frameKey, dataUrl };
+}
+
+/**
+ * 模式 A 锁底逐帧生成闭环：
+ * 1) 先生成并锁死 1 张高清 frameIdle 底图（人+桌+左鼠+右键，手放鼠键上）；
+ * 2) 再以该 frameIdle 底图为唯一参考，逐帧生成只改手部/表情的动作帧并对比底图质检。
+ */
+async function generateAnchoredFrameSetWithReview({
+  setType = 'core',
+  referenceImageDataUrl,
+  baseIdleDataUrl = null,
+  characterSummary = '',
+  customIdlePrompt = '',
+  customActionPrompt = '',
+  customReviewPrompt = '',
+  imageAiConfig = {},
+  chatAiConfig = null,
+  maxRetries = 2,
+  generatorFn = generateAnchoredFrameRaw,
+  reviewerFn = reviewAnchoredFrameWithVision,
+  onProgress = null
+} = {}) {
+  const keys = setType === 'extra' ? ANCHORED_EXTRA_KEYS : ANCHORED_CORE_KEYS;
+  const hasReviewer = Boolean(chatAiConfig && String(chatAiConfig.apiKey || '').trim());
+  const totalRounds = hasReviewer ? Math.max(1, 1 + Math.min(3, Number(maxRetries ?? 2))) : 1;
+
+  let lockedIdleUrl = baseIdleDataUrl || null;
+  const frames = {};
+  const reviews = {};
+
+  for (let i = 0; i < keys.length; i++) {
+    const frameKey = keys[i];
+    const label = ANCHORED_FRAME_LABELS[frameKey] || frameKey;
+    const isIdle = frameKey === 'frameIdle';
+
+    if (isIdle && lockedIdleUrl) {
+      frames.frameIdle = lockedIdleUrl;
+      reviews.frameIdle = { score: 95, passed: true, attempts: 0, defects: [], reused: true };
+      continue;
+    }
+
+    let feedbackNote = '';
+    let best = null;
+
+    for (let round = 1; round <= totalRounds; round++) {
+      if (typeof onProgress === 'function') {
+        onProgress({
+          phase: 'frame-generating',
+          setType,
+          frameKey,
+          step: i + 1,
+          total: keys.length,
+          round,
+          totalRounds,
+          message: round === 1
+            ? `[${i + 1}/${keys.length}] 正在生成「${label}」...`
+            : `[${i + 1}/${keys.length}] 「${label}」未通过质检，第 ${round}/${totalRounds} 轮重绘中...`
+        });
+      }
+
+      const customPromptForFrame = isIdle
+        ? customIdlePrompt
+        : (frameKey === 'frameLifted' ? '' : customActionPrompt);
+
+      const gen = await generatorFn({
+        frameKey,
+        referenceImageDataUrl,
+        baseIdleDataUrl: isIdle ? null : lockedIdleUrl,
+        characterSummary,
+        customPrompt: customPromptForFrame,
+        customNote: feedbackNote ? `CRITICAL FIX: ${feedbackNote}` : '',
+        aiConfig: imageAiConfig
+      });
+
+      if (!hasReviewer) {
+        best = {
+          frameKey,
+          dataUrl: gen.dataUrl,
+          score: null,
+          passed: true,
+          attempts: round,
+          defects: [],
+          reviewSkipped: true
+        };
+        break;
+      }
+
+      if (typeof onProgress === 'function') {
+        onProgress({
+          phase: 'frame-reviewing',
+          setType,
+          frameKey,
+          step: i + 1,
+          total: keys.length,
+          round,
+          totalRounds,
+          message: `[${i + 1}/${keys.length}] 会话 AI 正在质检「${label}」...`
+        });
+      }
+
+      let review;
+      try {
+        review = await reviewerFn({
+          frameKey,
+          referenceImageDataUrl,
+          baseIdleDataUrl: isIdle ? null : lockedIdleUrl,
+          generatedImageDataUrl: gen.dataUrl,
+          customReviewPrompt: isIdle ? customReviewPrompt : '',
+          chatAiConfig
+        });
+      } catch (err) {
+        review = { passed: true, score: 80, defects: [`审片跳过：${err.message || err}`], fixPrompt: '' };
+      }
+
+      const cand = {
+        frameKey,
+        dataUrl: gen.dataUrl,
+        score: review.score,
+        passed: review.passed,
+        attempts: round,
+        defects: review.defects || [],
+        reviewSkipped: false
+      };
+      if (!best || cand.score > best.score) best = cand;
+      if (review.passed) break;
+
+      feedbackNote = review.fixPrompt
+        || (review.defects || []).join('; ')
+        || (isIdle
+          ? 'Place character right hand physically touching the mouse and left hand on the keyboard on solid #00FF00 background.'
+          : 'Keep character head, body, desk, mouse, keyboard identical to base image and make target hand tap clearly.');
+    }
+
+    frames[frameKey] = best.dataUrl;
+    reviews[frameKey] = {
+      score: best.score,
+      passed: best.passed,
+      attempts: best.attempts,
+      defects: best.defects,
+      reviewSkipped: best.reviewSkipped
+    };
+
+    if (isIdle) {
+      lockedIdleUrl = best.dataUrl;
+    }
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'frame-done',
+        setType,
+        frameKey,
+        step: i + 1,
+        total: keys.length,
+        dataUrl: best.dataUrl,
+        review: reviews[frameKey],
+        message: `[${i + 1}/${keys.length}] 「${label}」已定稿${best.score != null ? `（${best.score}/100）` : ''}`
+      });
+    }
+  }
+
+  return { setType, frames, reviews, baseIdleDataUrl: lockedIdleUrl };
+}
+
 module.exports = {
   STUDIO_SLOTS,
   ASSET_STEPS,
+  SPRITE_SHEET_PROMPTS,
+  ANCHORED_FRAME_PROMPTS,
   generateSingleSlotAsset,
   generateCustomPetAssets,
   generateSlotWithQualityLoop,
-  runAgenticPetPipeline
+  runAgenticPetPipeline,
+  generateSpriteSheetRaw,
+  generateSpriteSheetWithReview,
+  generateAnchoredFrameRaw,
+  generateAnchoredFrameSetWithReview
 };

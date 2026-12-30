@@ -11,12 +11,27 @@ export class ParticleSystem {
     vy = -30,
     size = 8,
     color = '#FFFFFF',
+    borderColor = '#2B3A67',
+    textColor = '#1E293B',
     life = 0.8,
     gravity = 0,
     rotation = 0,
     vRot = 0,
     text = ''
   }) {
+    if (type === 'keybadge') {
+      let badgeCount = 0;
+      let firstBadgeIdx = -1;
+      for (let i = 0; i < this.items.length; i++) {
+        if (this.items[i].type === 'keybadge') {
+          if (firstBadgeIdx === -1) firstBadgeIdx = i;
+          badgeCount++;
+        }
+      }
+      if (badgeCount >= 8 && firstBadgeIdx !== -1) {
+        this.items.splice(firstBadgeIdx, 1);
+      }
+    }
     if (this.items.length > 140) {
       this.items.shift();
     }
@@ -28,6 +43,8 @@ export class ParticleSystem {
       vy,
       size,
       color,
+      borderColor,
+      textColor,
       life,
       maxLife: life,
       gravity,
@@ -159,6 +176,9 @@ export class ParticleSystem {
           ctx.strokeText('!', 0, 0);
           ctx.fillText('!', 0, 0);
           break;
+        case 'keybadge':
+          drawKeyBadge(ctx, p.text || '✦', p.size, p.color, p.borderColor, p.textColor, progress);
+          break;
         case 'ring':
           ctx.beginPath();
           ctx.arc(0, 0, p.size + progress * 58, 0, Math.PI * 2);
@@ -248,4 +268,43 @@ function drawFlame(ctx, size, color) {
   ctx.arc(0, size * 0.25, size * 0.35, 0, Math.PI * 2);
   ctx.fillStyle = '#FEF08A';
   ctx.fill();
+}
+
+function drawKeyBadge(ctx, label, fontSize, bgColor, borderColor, textColor, progress) {
+  // 弹起微缩放：前 16% 从 0.72 弹性跃至 1.06 再回稳 1.0
+  let pop = 1;
+  if (progress < 0.16) {
+    pop = 0.72 + (progress / 0.16) * 0.34;
+  } else if (progress < 0.30) {
+    pop = 1.06 - ((progress - 0.16) / 0.14) * 0.06;
+  }
+  ctx.scale(pop, pop);
+
+  const fs = Math.max(10, Math.round(fontSize || 11.5));
+  ctx.font = `700 ${fs}px "Consolas", "Segoe UI", "Microsoft YaHei", monospace`;
+  const textW = ctx.measureText(label).width;
+  const boxW = Math.max(22, Math.ceil(textW + 11));
+  const boxH = 21;
+  const rx = -boxW * 0.5;
+  const ry = -boxH * 0.5;
+
+  // 轻微键帽厚度阴影
+  ctx.fillStyle = 'rgba(20, 32, 68, 0.18)';
+  ctx.beginPath();
+  ctx.roundRect(rx, ry + 2.2, boxW, boxH, 6);
+  ctx.fill();
+
+  // 圆角白色键帽主体 + 主题色描边
+  ctx.fillStyle = bgColor || 'rgba(255, 255, 255, 0.96)';
+  ctx.strokeStyle = borderColor || '#38BDF8';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(rx, ry, boxW, boxH, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = textColor || '#1E293B';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 0.6);
 }

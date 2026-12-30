@@ -20,10 +20,33 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   validateReferenceImage: (payload) => ipcRenderer.invoke('ai:validate-reference', payload),
   autoBuildPet: (payload) => ipcRenderer.invoke('ai:auto-build-pet', payload),
   generateSlotReviewed: (payload) => ipcRenderer.invoke('ai:generate-slot-reviewed', payload),
+  getSpritePrompts: () => ipcRenderer.invoke('ai:get-sprite-prompts'),
+  generateSpriteSheet: (payload) => ipcRenderer.invoke('ai:generate-sprite-sheet', payload),
+  generateAnchoredFrames: (payload) => ipcRenderer.invoke('ai:generate-anchored-frames', payload),
+  onAnchoredFramesProgress: (cb) => {
+    const listener = (_event, info) => cb(info);
+    ipcRenderer.on('ai:anchored-frames-progress', listener);
+    return () => ipcRenderer.removeListener('ai:anchored-frames-progress', listener);
+  },
+  analyzeCharacterStyle: (payload) => ipcRenderer.invoke('ai:analyze-character-style', payload),
+  getVideoPrompts: () => ipcRenderer.invoke('ai:get-video-prompts'),
+  validateGreenBase: (payload) => ipcRenderer.invoke('ai:validate-green-base', payload),
+  generateGreenBase: (payload) => ipcRenderer.invoke('ai:generate-green-base', payload),
+  generateVideoClip: (payload) => ipcRenderer.invoke('ai:generate-video-clip', payload),
+  onVideoClipProgress: (cb) => {
+    const listener = (_event, info) => cb(info);
+    ipcRenderer.on('ai:video-clip-progress', listener);
+    return () => ipcRenderer.removeListener('ai:video-clip-progress', listener);
+  },
   onAutoBuildProgress: (cb) => {
     const listener = (_event, info) => cb(info);
     ipcRenderer.on('ai:auto-build-progress', listener);
     return () => ipcRenderer.removeListener('ai:auto-build-progress', listener);
+  },
+  onSpriteSheetProgress: (cb) => {
+    const listener = (_event, info) => cb(info);
+    ipcRenderer.on('ai:sheet-progress', listener);
+    return () => ipcRenderer.removeListener('ai:sheet-progress', listener);
   },
   detectSkeleton: (payload) => ipcRenderer.invoke('rig:detect-skeleton', payload),
   getBgModelStatus: (modelId) => ipcRenderer.invoke('rig:bg-model-status', modelId),
